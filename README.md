@@ -1,82 +1,67 @@
 # VaultChain
 
-VaultChain is a production-ready, decentralized, end-to-end encrypted mobile password manager app.
+VaultChain is a zero-knowledge encrypted password manager prototype with an Express/MongoDB backend, an admin dashboard, a Hardhat Solidity smart contract, and an Expo React Native client.
 
 ## Project Structure
 
 ```
 vaultchain/
-├── mobile/                 # React Native / Expo Mobile Client
-│   ├── App.tsx             # App entrypoint and stack routing
-│   ├── src/
-│   │   ├── screens/        # Onboarding, Auth, Dashboard, Vault, Security Center, Blockchain, etc.
-│   │   ├── redux/          # Redux Toolkit slices (auth, vault cache, theme)
-│   │   ├── services/       # Ethers.js local contract, IPFS, Axios client
-│   │   ├── utils/          # CryptoJS cryptographic routines (AES-256-CBC, PBKDF2)
-│   │   └── theme/          # HSL theme declarations
-│   └── package.json
-├── backend/                # Node.js Express API Server + Socket.io gateway
-│   ├── src/
-│   │   ├── models/         # Mongoose Schemas (User, SecurityLog, Transaction)
-│   │   ├── routes/         # REST API layers (auth zero-knowledge, audits, analytics)
-│   │   └── server.js       # App entrypoint
-│   └── package.json
-├── blockchain/             # Hardhat smart contract development workspace
-│   ├── contracts/          # VaultChain.sol (immutability registry contract)
-│   ├── test/               # Solidity unit tests suite
-│   ├── hardhat.config.js
-│   └── package.json
-└── admin-dashboard/        # Node.js Admin Console Web Panel
-    ├── public/
-    │   └── index.html      # Glassmorphic premium dashboard page
-    ├── server.js           # Static static dashboard serving app
-    └── package.json
+├── mobile/                 # React Native / Expo client
+├── backend/                # Node.js Express API + Socket.io server (default port 5000)
+├── blockchain/             # Hardhat smart contract (VaultChain.sol) + tests + deploy script
+└── admin-dashboard/        # Authenticated admin web console (default port 5001)
 ```
 
-## Security Design
+## Security Design & Current Scope
 
-1. **Zero Knowledge Encryption**: Master passwords are never sent to the backend. Instead:
-   * Client-side generates a cryptographically random salt.
-   * Client-side derives a 256-bit Master Key via PBKDF2 (10,000 iterations).
-   * Client-side hashes the derived key using SHA-256 to create a `loginHash` (Login Token).
-   * The server only receives and stores the `salt` and the `loginHash`.
-2. **Local Payload Encryption**: Vault data (usernames, passwords, links, notes) are serialized to JSON and encrypted locally using **AES-256-CBC** with a unique Initialization Vector (IV).
-3. **Decentralized Storage**: The encrypted JSON blocks are hosted on IPFS.
-4. **On-chain Proof**: The IPFS hash pointer (CID) is uploaded to the `VaultChain` Solidity Smart Contract on Ethereum, mapped to the user's wallet address.
-5. **No Administration Custody**: No administrator or server hack can compromise passwords because only the user's client possesses the Master Key.
+1. **Client-Side Cryptography (`mobile/src/utils/encryption.ts`)**:
+   - Generates a 128-bit CSPRNG salt (`crypto.getRandomValues`).
+   - Derives a 256-bit master key via PBKDF2-HMAC-SHA256 (`100,000` iterations in pure-JS CryptoJS; raise further when migrating to native WebCrypto/Argon2id).
+   - Separates keys by domain: `loginHash = SHA-256("vaultchain:auth:" + masterKey)`, `encKey = SHA-256("vaultchain:enc:" + masterKey)`, `macKey = SHA-256("vaultchain:mac:" + masterKey)`.
+   - Encrypts payloads with **AES-256-CBC + HMAC-SHA256 (Encrypt-then-MAC, v2)** and still reads legacy v1 payloads.
+2. **Backend Authentication (`backend/`)**:
+   - Never stores plaintext `loginHash`; hashes it with bcrypt (cost 12) and migrates legacy rows on login using `timingSafeEqual`.
+   - Prevents user enumeration on `GET /api/auth/salt` via deterministic HMAC fallback salts.
+   - Revokes JWTs via Redis (with bounded TTL-evicting in-memory fallback) and invalidates all active tokens on password reset via `tokenVersion` and account deactivation checks.
+   - Requires `X-Admin-Bootstrap-Secret` for the first admin account and an authenticated admin JWT thereafter.
+   - Note: `wallet-connect` validates Ethereum address format; mainnet production should add SIWE signature verification.
+3. **Blockchain & IPFS Status**:
+   - `blockchain/contracts/VaultChain.sol` is compiled and tested with Hardhat.
+   - The mobile client's `ethersService.ts` and `ipfsService.ts` currently run in explicit **local simulation mode** (`isSimulated: true`) until wallet signing (`ethers` + WalletConnect) and an IPFS/Pinata gateway are wired in.
+   - Note: On public Ethereum chains, contract storage, calldata, and events are publicly readable. Confidentiality depends strictly on client-side encryption of both payload and metadata.
 
 ## Setup Instructions
 
-### 1. Compile & Test Smart Contracts
+Copy each module's `.env.example` to `.env` and fill in values before running.
+
+### 1. Compile & Test Smart Contract
 ```bash
 cd blockchain
 npm install
 npm run compile
-npm run test
+npm test
 ```
 
-### 2. Start Core API Backend
-Ensure a local MongoDB server is active at `mongodb://localhost:27017/vaultchain` (or provide `MONGO_URI` env variable).
+### 2. Start Core API Backend (Port 5000)
 ```bash
 cd backend
 npm install
 npm start
+npm test
 ```
 
-### 3. Start Admin Dashboard Panel
-The dashboard panel runs at `http://localhost:5001`.
+### 3. Start Admin Dashboard (Port 5001)
 ```bash
 cd admin-dashboard
 npm install
 npm start
 ```
 
-### 4. Boot React Native Client
+### 4. Start Mobile Client
 ```bash
 cd mobile
-npm install
+npm install --legacy-peer-deps
+npm test
+npm run typecheck
 npm start
 ```
-
----
-

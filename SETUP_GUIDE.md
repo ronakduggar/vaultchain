@@ -1,292 +1,110 @@
-# VaultChain Project - Setup & Running Guide
+# VaultChain - Setup & Running Guide
 
-This is a production-ready decentralized, end-to-end encrypted password manager. All issues have been fixed and the project is now ready to run.
-
-## Issues Fixed ✅
-
-1. **Mobile TypeScript Config**: Updated `tsconfig.json` with proper compiler options and Expo configuration
-2. **Admin Dashboard HTML**: Removed all inline styles and moved them to CSS classes, fixed CSS compatibility issues (backdrop-filter)
-3. **Backend Admin Routes**: Completed implementation with all required endpoints (/stats, /users, /toggle-status, /logs, etc.)
-4. **Environment Files**: Created .env files for all modules:
-   - `backend/.env` - Already configured with MongoDB, Redis, JWT, SMTP
-   - `mobile/.env` - API, IPFS, and blockchain configuration
-   - `blockchain/.env` - Hardhat network configuration
-   - `admin-dashboard/.env` - Admin dashboard settings
-5. **Dependencies**: Installed all npm packages for all modules
-6. **Code Validation**: Verified all exports, imports, and function implementations
-
-## Project Structure
-
-```
-vaultchain/
-├── backend/              # Node.js/Express API Server
-├── mobile/               # React Native/Expo Mobile App
-├── blockchain/           # Hardhat Smart Contracts
-├── admin-dashboard/      # Admin Console Web UI
-└── README.md             # Project documentation
-```
+Copy each module's `.env.example` to `.env` before starting services.
 
 ## Prerequisites
 
-- Node.js v16+ (with npm)
-- MongoDB (local or cloud URI in .env)
-- Redis (local or cloud URI in .env)
-- Hardhat for blockchain (included in dependencies)
-- Expo CLI for mobile (optional, can run via npm)
+- Node.js 20+ (Node 24 recommended for native `node --test` on TypeScript utilities)
+- MongoDB (local or Atlas URI in `backend/.env`)
+- Redis (optional in dev; falls back to bounded in-memory revocation)
 
-## Quick Start
-
-### 1. Start Backend API Server
+## 1. Backend API Server (Port 5000)
 
 ```bash
 cd backend
+cp .env.example .env
+# Edit .env with MONGODB_URI, JWT_SECRET, ADMIN_BOOTSTRAP_SECRET, CORS_ORIGIN
+npm install
 npm start
-# Server runs on http://localhost:5000
-# Health check: GET http://localhost:5000/health
 ```
 
-**Required environment variables** (in `.env`):
-- `MONGODB_URI` - MongoDB connection string
-- `REDIS_URL` - Redis connection URL
-- `JWT_SECRET` - JWT signing secret
-- `SMTP_*` - Email configuration (optional for password reset)
+Health check: `GET http://localhost:5000/health`  
+Tests: `npm test`
 
-### 2. Start Blockchain (Hardhat Local Node)
+### Bootstrap the First Admin Account
+
+With zero admins in the database, register the first admin using the secret from `ADMIN_BOOTSTRAP_SECRET`:
+
+```bash
+curl -X POST http://localhost:5000/api/auth/admin/register \
+  -H "Content-Type: application/json" \
+  -H "X-Admin-Bootstrap-Secret: <YOUR_ADMIN_BOOTSTRAP_SECRET>" \
+  -d '{"name":"Admin","email":"admin@example.com","password":"StrongPassword123!"}'
+```
+
+Subsequent admin registrations require an authenticated admin Bearer token.
+
+## 2. Smart Contract (Hardhat)
 
 ```bash
 cd blockchain
+cp .env.example .env
+npm install
+npm run compile
+npm test
+```
+
+Run a local node and deploy:
+
+```bash
 npx hardhat node
-# Runs local Ethereum on http://localhost:8545
-# Chain ID: 1337
-```
-
-### 3. Deploy Smart Contract
-
-In a new terminal (while Hardhat is running):
-
-```bash
-cd blockchain
+# In another terminal:
 npx hardhat run scripts/deploy.js --network localhost
-# This deploys VaultChain.sol and returns contract address
-# Update mobile/.env with CONTRACT_ADDRESS
 ```
 
-### 4. Test Smart Contract (Optional)
-
-```bash
-cd blockchain
-npm run test
-# Runs full test suite
-```
-
-### 5. Start Admin Dashboard
+## 3. Admin Dashboard (Port 5001)
 
 ```bash
 cd admin-dashboard
+cp .env.example .env
+npm install
 npm start
-# Dashboard runs on http://localhost:5001
-# Access at http://localhost:5001
 ```
 
-### 6. Start Mobile App
+Open `http://localhost:5001` and sign in with the admin account created above.  
+`BACKEND_API_URL` is served dynamically via `/config.js` (default: `http://localhost:5000`).
 
-**Option A: Using Expo CLI (Development)**
+## 4. Mobile App (Expo)
+
 ```bash
 cd mobile
-npm start
-# Press 'w' for web, 'a' for Android, 'i' for iOS simulator
-```
-
-**Option B: Using EAS (Expo Staging)**
-```bash
-cd mobile
-expo start --web
-```
-
-## API Endpoints
-
-### Authentication
-- `POST /api/auth/register` - User registration
-- `POST /api/auth/login` - User login
-- `POST /api/auth/logout` - User logout
-- `POST /api/auth/forgot-password` - Request password reset
-- `POST /api/auth/reset-password` - Reset password with token
-- `POST /api/auth/admin/register` - Admin registration
-- `POST /api/auth/admin/login` - Admin login
-
-### User Operations
-- `GET /api/users/profile` - Get user profile
-- `POST /api/users/wallet-connect` - Connect wallet address
-- `POST /api/users/security-score` - Update security score
-- `GET /api/users/logs` - Get personal security logs
-
-### Transactions
-- `POST /api/transactions/log` - Log blockchain transaction
-- `GET /api/transactions/history` - Get transaction history
-
-### Admin Dashboard
-- `GET /api/admin/stats` - Get system statistics
-- `GET /api/admin/users` - List all users
-- `POST /api/admin/toggle-status/:id` - Toggle user active status
-- `GET /api/admin/logs` - Get security audit logs
-- `GET /api/admin/users/:id` - Get user details
-- `GET /api/admin/users/:id/transactions` - Get user transactions
-
-## Database Schema
-
-### User
-- `name`, `email`, `passwordHash`, `walletAddress`
-- `isBiometricEnabled`, `securityScore`, `storageUsedBytes`
-- `isActive`, `timestamps`
-
-### SecurityLog
-- `userId`, `email`, `action`, `ipAddress`, `deviceInfo`
-- `status` (SUCCESS/FAILED), `details`, `timestamps`
-
-### Transaction
-- `userId`, `txHash`, `ipfsHash`, `actionType` (STORE/UPDATE/DELETE)
-- `gasUsed`, `network`, `blockNumber`, `timestamps`
-
-## Security Features
-
-1. **Zero-Knowledge Encryption**
-   - Client-side PBKDF2 key derivation (10,000 iterations)
-   - AES-256-CBC encryption with random IV
-   - Master key never sent to backend
-
-2. **Blockchain Integrity**
-   - IPFS CID pointers stored on Ethereum
-   - User-controlled smart contract records
-   - Immutable audit trail
-
-3. **Authentication**
-   - JWT tokens with revocation via Redis
-   - Timing-safe password hash comparison
-   - Secure password reset flow
-
-4. **Audit Logging**
-   - All actions logged with status
-   - Security event tracking
-   - Admin access logs
-
-## Troubleshooting
-
-### MongoDB Connection Error
-```
-Error: MONGODB_URI is required
-```
-**Solution**: Add MONGODB_URI to `backend/.env`
-```
-MONGODB_URI=mongodb://localhost:27017/vaultchain
-# Or use MongoDB Atlas:
-MONGODB_URI=mongodb+srv://username:password@cluster.mongodb.net/?appName=Cluster0
-```
-
-### Redis Connection Error
-```
-Error: Redis error: connect ECONNREFUSED
-```
-**Solution**: Start Redis locally or update REDIS_URL in `.env`
-```
-REDIS_URL=redis://127.0.0.1:6379
-```
-
-### Hardhat Chain ID Mismatch
-```
-Error: Network mismatch
-```
-**Solution**: Ensure blockchain is running: `cd blockchain && npx hardhat node`
-
-### Mobile App Won't Start
-```
-Error: Unable to resolve module @reduxjs/toolkit
-```
-**Solution**: Reinstall dependencies:
-```bash
-cd mobile
-rm -rf node_modules
+cp .env.example .env
+# Android emulator: http://10.0.2.2:5000/api
+# Physical device: http://<YOUR_LAN_IP>:5000/api
 npm install --legacy-peer-deps
-```
-
-## Development
-
-### File Structure Highlights
-- `backend/src/controllers/` - API route handlers
-- `backend/src/models/` - Mongoose schemas
-- `backend/src/services/` - Business logic (auth, crypto)
-- `mobile/src/screens/` - React Native screens
-- `mobile/src/redux/` - Redux Toolkit slices
-- `mobile/src/services/` - API, blockchain, IPFS clients
-- `blockchain/contracts/` - Solidity smart contracts
-- `blockchain/test/` - Hardhat test suite
-
-### Making Changes
-1. Backend: Changes auto-reload with `nodemon`
-2. Mobile: Changes hot-reload with Expo
-3. Blockchain: Recompile with `npm run compile`
-4. Admin Dashboard: Auto-refresh in browser
-
-## Production Deployment
-
-### Backend
-```bash
-# Build: Set NODE_ENV=production in .env
-# Deploy to Heroku, AWS, or any Node.js host
+npm test
+npm run typecheck
 npm start
 ```
 
-### Mobile
-```bash
-# Build APK for Android
-eas build --platform android --build-type apk
+> **Note:** On mobile builds, `ethersService.ts` and `ipfsService.ts` run in explicit local simulation mode until live wallet signing and an IPFS node/gateway are integrated.
 
-# Build IPA for iOS
-eas build --platform ios --build-type simulator
-```
+## API Overview
 
-### Blockchain
-```bash
-# Deploy to testnet (configure TESTNET_RPC_URL in .env)
-npx hardhat run scripts/deploy.js --network sepolia
-```
+### Auth (`/api/auth`)
+- `GET /salt?email=...` — Returns user salt (deterministic HMAC fallback prevents enumeration)
+- `POST /register` — User registration (`loginHash` + `salt` or legacy `password`)
+- `POST /login` — User login
+- `POST /pin-setup` / `POST /pin-verify` — User-only PIN setup/verify (bcrypt-stored)
+- `POST /biometric-setup` — User-only biometric preference toggle
+- `POST /forgot-password` / `POST /reset-password` — Token reset (supports ZK reset, bumps `tokenVersion`)
+- `POST /admin/register` / `POST /admin/login` — Admin auth (registration gated by bootstrap secret or admin JWT)
+- `POST /admin/forgot-password` / `POST /admin/reset-password` — Admin reset flow
+- `POST /logout` — Revokes active JWT (`jti`)
 
-### Admin Dashboard
-```bash
-# Serve static files only (no backend needed)
-npm start
-```
+### User (`/api/users`, user role required)
+- `GET /profile` — Profile metrics (excludes secrets, includes `hasPin`)
+- `POST /wallet-connect` — Links validated `0x` Ethereum address
+- `POST /security-score` — Stores validated `0..100` finite numeric score
+- `GET /logs` — Paginated personal security logs
 
-## Performance & Limits
+### Transactions (`/api/transactions`, user role required)
+- `POST /log` — Logs validated tx metadata and updates storage delta (`STORE` +512, `DELETE` -512 min 0)
+- `GET /history` — Paginated user transaction history
 
-- **Max vault size**: Limited by IPFS and Ethereum gas (typically 100s of passwords)
-- **Transaction speed**: ~15-30 seconds (Hardhat local), varies on mainnet
-- **Encryption overhead**: Negligible (<100ms for large payloads)
-- **Storage**: IPFS provides decentralized backup
-
-## Testing
-
-```bash
-# Backend unit tests (create tests folder)
-cd backend
-npm test
-
-# Blockchain integration tests
-cd blockchain
-npm run test
-
-# Mobile component tests
-cd mobile
-npm test
-```
-
-## Support & Documentation
-
-- Smart Contract ABI: `blockchain/artifacts/VaultChain.json`
-- API Postman Collection: Available on request
-- Mobile RN Docs: https://reactnative.dev
-- Hardhat Docs: https://hardhat.org/docs
-
----
-
-**Last Updated**: August 31, 2026  
-**Status**: ✅ Production Ready
+### Admin (`/api/admin`, admin role required)
+- `GET /stats` — Active user count, avg security score, storage, and `txBreakdown`
+- `GET /users` / `GET /users/:id` — Paginated user list / details
+- `POST /toggle-status/:id` — Toggle user active flag (logs `ADMIN_TOGGLE_USER_STATUS`)
+- `GET /logs` — Paginated security audit logs
+- `GET /users/:id/transactions` — Paginated user transactions

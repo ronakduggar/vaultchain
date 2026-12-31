@@ -13,11 +13,11 @@ import {
 } from "react-native";
 import { useSelector, useDispatch } from "react-redux";
 import { RootState } from "../redux/store";
-import { colors, layout } from "../theme/theme";
+import { getThemeColors, layout } from "../theme/theme";
 import { addVaultItem } from "../redux/vaultSlice";
-import { encryptLocal } from "../utils/encryption";
+import { encryptLocal, getRandomBytesHex } from "../utils/encryption";
 import { uploadToIPFS } from "../services/ipfsService";
-import { storeRecordOnChain } from "../services/ethersService";
+import { storeRecordOnChain, TransactionReceipt } from "../services/ethersService";
 import api from "../services/apiService";
 
 interface AddPasswordScreenProps {
@@ -27,6 +27,8 @@ interface AddPasswordScreenProps {
 export const AddPasswordScreen: React.FC<AddPasswordScreenProps> = ({ onBack }) => {
   const dispatch = useDispatch();
   const masterKeyHex = useSelector((state: RootState) => state.auth.masterKeyHex);
+  const themeMode = useSelector((state: RootState) => state.theme.mode);
+  const theme = getThemeColors(themeMode);
 
   const [websiteName, setWebsiteName] = useState("");
   const [websiteUrl, setWebsiteUrl] = useState("");
@@ -38,14 +40,17 @@ export const AddPasswordScreen: React.FC<AddPasswordScreenProps> = ({ onBack }) 
 
   const [loading, setLoading] = useState(false);
   const [loadingPhase, setLoadingPhase] = useState("");
-  const [receipt, setReceipt] = useState<any>(null);
+  const [receipt, setReceipt] = useState<(TransactionReceipt & { ipfsHash: string }) | null>(null);
   const [showReceiptModal, setShowReceiptModal] = useState(false);
 
   const categories = ["Logins", "Cards", "Secure Notes"];
 
   const handleSave = async () => {
-    if (!websiteName || !username || !password) {
-      Alert.alert("Error", "Please fill out required fields (Website, Username, Password).");
+    const trimmedSite = websiteName.trim();
+    const trimmedUser = username.trim();
+
+    if (!trimmedSite || !trimmedUser || !password) {
+      Alert.alert("Error", "Please fill out required fields (Title, Username, Password).");
       return;
     }
 
@@ -56,72 +61,67 @@ export const AddPasswordScreen: React.FC<AddPasswordScreenProps> = ({ onBack }) 
 
     setLoading(true);
     try {
-      // Phase 1: Local client-side encryption
-      setLoadingPhase("Deriving payload and encrypting locally via AES-256...");
+      setLoadingPhase("Encrypting payload locally with AES-256-CBC + HMAC-SHA256...");
+      const parsedTags = tags
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean);
+
       const secretPayload = JSON.stringify({
-        websiteName,
-        websiteUrl,
-        username,
+        websiteName: trimmedSite,
+        websiteUrl: websiteUrl.trim(),
+        username: trimmedUser,
         password,
         notes,
         category,
-        tags: tags.split(",").map((t) => t.trim()),
+        tags: parsedTags,
         timestamp: Date.now(),
       });
 
       const encryptedJson = encryptLocal(secretPayload, masterKeyHex);
 
-      // Phase 2: Upload ciphertext payload to IPFS
-      setLoadingPhase("Uploading encrypted payload block to IPFS nodes...");
+      setLoadingPhase("Uploading encrypted payload...");
       const ipfsCid = await uploadToIPFS(encryptedJson);
 
-      // Phase 3: Write reference to Ethereum Contract
-      setLoadingPhase("Writing hash reference pointer (CID) to Ethereum Registry...");
-      // Encrypt the metadata label (website title) to protect privacy on-chain
-      const encryptedMetadata = encryptLocal(JSON.stringify({ title: websiteName }), masterKeyHex);
-      
+      setLoadingPhase("Recording CID pointer in registry...");
+      const encryptedMetadata = encryptLocal(
+        JSON.stringify({ title: trimmedSite }),
+        masterKeyHex
+      );
+
       const txReceipt = await storeRecordOnChain(ipfsCid, encryptedMetadata);
 
-      // Phase 4: Sync index reference with the Backend
-      setLoadingPhase("Synchronizing transaction metrics with backend audit logs...");
-      const syncRes = await api.post("/transactions/log", {
-        txHash: txReceipt.txHash,
-        ipfsHash: ipfsCid,
-        actionType: "STORE",
-        gasUsed: txReceipt.gasUsed,
-        blockNumber: txReceipt.blockNumber,
-      });
+      setLoadingPhase("Synchronizing transaction audit log...");
+      try {
+        await api.post("/transactions/log", {
+          txHash: txReceipt.txHash,
+          ipfsHash: ipfsCid,
+          actionType: "STORE",
+          gasUsed: txReceipt.gasUsed,
+          blockNumber: txReceipt.blockNumber,
+        });
+      } catch (syncErr: any) {
+        console.warn("Failed to sync audit log:", syncErr.message);
+      }
 
-      // Fetch index assigned by the contract (simulate length size)
-      const currentLength = 0; // index mapping
-
-      // Phase 5: Cache local copy
       dispatch(
         addVaultItem({
-          id: Math.random().toString(36).slice(2, 9),
+          id: getRandomBytesHex(8),
           ipfsHash: ipfsCid,
-          blockchainIndex: currentLength,
+          blockchainIndex: txReceipt.blockchainIndex,
           encryptedData: encryptedJson,
-          websiteName,
-          username,
+          websiteName: trimmedSite,
+          username: trimmedUser,
           category,
           isFavorite: false,
           updatedAt: Date.now(),
         })
       );
 
-      // Trigger transaction receipt presentation overlay
-      setReceipt({
-        txHash: txReceipt.txHash,
-        ipfsHash: ipfsCid,
-        gasUsed: txReceipt.gasUsed,
-        blockNumber: txReceipt.blockNumber,
-        network: txReceipt.network,
-      });
+      setPassword("");
+      setReceipt({ ...txReceipt, ipfsHash: ipfsCid });
       setShowReceiptModal(true);
-
     } catch (err: any) {
-      console.error(err);
       Alert.alert("Upload Failed", err.message || "Credential upload process failed.");
     } finally {
       setLoading(false);
@@ -135,150 +135,164 @@ export const AddPasswordScreen: React.FC<AddPasswordScreenProps> = ({ onBack }) 
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
       <ScrollView contentContainerStyle={styles.scrollContent}>
         <View style={styles.header}>
           <TouchableOpacity onPress={onBack}>
-            <Text style={styles.backBtn}>◀ Back</Text>
+            <Text style={[styles.backBtn, { color: theme.textMuted }]}>◀ Back</Text>
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>New Credential</Text>
+          <Text style={[styles.headerTitle, { color: theme.text }]}>New Credential</Text>
           <View style={{ width: 50 }} />
         </View>
 
-        <View style={styles.card}>
-          <Text style={styles.inputLabel}>Credential Type</Text>
+        <View style={[styles.card, { backgroundColor: theme.cardBg, borderColor: theme.cardBorder }]}>
+          <Text style={[styles.inputLabel, { color: theme.textMuted }]}>Credential Type</Text>
           <View style={styles.catContainer}>
-            {categories.map((cat) => (
-              <TouchableOpacity
-                key={cat}
-                style={[
-                  styles.catTab,
-                  category === cat ? styles.catTabActive : null,
-                ]}
-                onPress={() => setCategory(cat)}
-              >
-                <Text
-                  style={[
-                    styles.catTabText,
-                    category === cat ? styles.catTabTextActive : null,
-                  ]}
+            {categories.map((cat) => {
+              const active = category === cat;
+              return (
+                <TouchableOpacity
+                  key={cat}
+                  style={[styles.catTab, active ? { backgroundColor: theme.primary } : null]}
+                  onPress={() => setCategory(cat)}
                 >
-                  {cat}
-                </Text>
-              </TouchableOpacity>
-            ))}
+                  <Text style={[styles.catTabText, { color: active ? "#FFF" : theme.textMuted }]}>
+                    {cat}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
           </View>
 
-          <Text style={styles.inputLabel}>Title *</Text>
+          <Text style={[styles.inputLabel, { color: theme.textMuted }]}>Title *</Text>
           <TextInput
-            style={styles.input}
+            style={[styles.input, { backgroundColor: theme.inputBg, borderColor: theme.cardBorder, color: theme.text }]}
             placeholder="e.g. Google Account, Binance"
-            placeholderTextColor={colors.dark.textMuted}
+            placeholderTextColor={theme.textMuted}
             value={websiteName}
             onChangeText={setWebsiteName}
           />
 
-          <Text style={styles.inputLabel}>Website URL</Text>
+          <Text style={[styles.inputLabel, { color: theme.textMuted }]}>Website URL</Text>
           <TextInput
-            style={styles.input}
+            style={[styles.input, { backgroundColor: theme.inputBg, borderColor: theme.cardBorder, color: theme.text }]}
             placeholder="https://accounts.google.com"
-            placeholderTextColor={colors.dark.textMuted}
+            placeholderTextColor={theme.textMuted}
             autoCapitalize="none"
             value={websiteUrl}
             onChangeText={setWebsiteUrl}
           />
 
-          <Text style={styles.inputLabel}>Username / Email *</Text>
+          <Text style={[styles.inputLabel, { color: theme.textMuted }]}>Username / Email *</Text>
           <TextInput
-            style={styles.input}
+            style={[styles.input, { backgroundColor: theme.inputBg, borderColor: theme.cardBorder, color: theme.text }]}
             placeholder="Username or email address"
-            placeholderTextColor={colors.dark.textMuted}
+            placeholderTextColor={theme.textMuted}
             autoCapitalize="none"
             value={username}
             onChangeText={setUsername}
           />
 
-          <Text style={styles.inputLabel}>Password *</Text>
+          <Text style={[styles.inputLabel, { color: theme.textMuted }]}>Password *</Text>
           <TextInput
-            style={styles.input}
+            style={[styles.input, { backgroundColor: theme.inputBg, borderColor: theme.cardBorder, color: theme.text }]}
             placeholder="Master password protected secret"
-            placeholderTextColor={colors.dark.textMuted}
+            placeholderTextColor={theme.textMuted}
             secureTextEntry
             value={password}
             onChangeText={setPassword}
           />
 
-          <Text style={styles.inputLabel}>Notes</Text>
+          <Text style={[styles.inputLabel, { color: theme.textMuted }]}>Notes</Text>
           <TextInput
-            style={[styles.input, styles.textArea]}
+            style={[
+              styles.input,
+              styles.textArea,
+              { backgroundColor: theme.inputBg, borderColor: theme.cardBorder, color: theme.text },
+            ]}
             placeholder="Additional details (encrypted)"
-            placeholderTextColor={colors.dark.textMuted}
+            placeholderTextColor={theme.textMuted}
             multiline
             numberOfLines={4}
             value={notes}
             onChangeText={setNotes}
           />
 
-          <Text style={styles.inputLabel}>Tags (comma separated)</Text>
+          <Text style={[styles.inputLabel, { color: theme.textMuted }]}>Tags (comma separated)</Text>
           <TextInput
-            style={styles.input}
+            style={[styles.input, { backgroundColor: theme.inputBg, borderColor: theme.cardBorder, color: theme.text }]}
             placeholder="finance, personal, work"
-            placeholderTextColor={colors.dark.textMuted}
+            placeholderTextColor={theme.textMuted}
             value={tags}
             onChangeText={setTags}
           />
 
           {loading ? (
             <View style={styles.loadingContainer}>
-              <ActivityIndicator color={colors.dark.accent} size="large" />
-              <Text style={styles.loadingPhase}>{loadingPhase}</Text>
+              <ActivityIndicator color={theme.accent} size="large" />
+              <Text style={[styles.loadingPhase, { color: theme.accent }]}>{loadingPhase}</Text>
             </View>
           ) : (
-            <TouchableOpacity style={styles.btn} onPress={handleSave}>
-              <Text style={styles.btnText}>Encrypt & Upload to Block</Text>
+            <TouchableOpacity style={[styles.btn, { backgroundColor: theme.primary }]} onPress={handleSave}>
+              <Text style={styles.btnText}>Encrypt & Save to Registry</Text>
             </TouchableOpacity>
           )}
         </View>
       </ScrollView>
 
-      {/* High Fidelity Blockchain Transaction Receipt Modal */}
       <Modal visible={showReceiptModal} animationType="slide" transparent>
         <View style={styles.modalBg}>
-          <View style={styles.modalContent}>
+          <View style={[styles.modalContent, { backgroundColor: themeMode === "light" ? "#FFF" : "#1E293B" }]}>
             <Text style={styles.modalIcon}>⛓️</Text>
-            <Text style={styles.modalHeader}>Decentralized Store Receipt</Text>
-            <Text style={styles.modalSub}>Immutable block payload written successfully!</Text>
+            <Text style={[styles.modalHeader, { color: theme.text }]}>
+              {receipt?.isSimulated ? "Local Simulation Receipt" : "Decentralized Store Receipt"}
+            </Text>
+            <Text style={[styles.modalSub, { color: theme.textMuted }]}>
+              {receipt?.isSimulated
+                ? "Encrypted locally and recorded in in-memory simulation (not broadcast on-chain)."
+                : "Immutable block payload written successfully."}
+            </Text>
 
             <View style={styles.receiptLine}>
-              <Text style={styles.receiptLabel}>Transaction Hash</Text>
-              <Text style={styles.receiptVal} numberOfLines={1} ellipsizeMode="middle">
+              <Text style={[styles.receiptLabel, { color: theme.textMuted }]}>Registry Index</Text>
+              <Text style={[styles.receiptVal, { color: theme.text }]}>#{receipt?.blockchainIndex}</Text>
+            </View>
+
+            <View style={styles.receiptLine}>
+              <Text style={[styles.receiptLabel, { color: theme.textMuted }]}>Transaction Hash</Text>
+              <Text style={[styles.receiptVal, { color: theme.text }]} numberOfLines={1} ellipsizeMode="middle">
                 {receipt?.txHash}
               </Text>
             </View>
 
             <View style={styles.receiptLine}>
-              <Text style={styles.receiptLabel}>IPFS Content ID (CID)</Text>
-              <Text style={[styles.receiptVal, { color: colors.dark.accent }]} numberOfLines={1} ellipsizeMode="middle">
+              <Text style={[styles.receiptLabel, { color: theme.textMuted }]}>IPFS Content ID (CID)</Text>
+              <Text style={[styles.receiptVal, { color: theme.accent }]} numberOfLines={1} ellipsizeMode="middle">
                 {receipt?.ipfsHash}
               </Text>
             </View>
 
             <View style={styles.receiptLine}>
-              <Text style={styles.receiptLabel}>Gas Used</Text>
-              <Text style={styles.receiptVal}>{receipt?.gasUsed} Gwei</Text>
+              <Text style={[styles.receiptLabel, { color: theme.textMuted }]}>Est. Gas Used</Text>
+              <Text style={[styles.receiptVal, { color: theme.text }]}>{receipt?.gasUsed} gas</Text>
             </View>
 
             <View style={styles.receiptLine}>
-              <Text style={styles.receiptLabel}>Block Number</Text>
-              <Text style={styles.receiptVal}>#{receipt?.blockNumber}</Text>
+              <Text style={[styles.receiptLabel, { color: theme.textMuted }]}>Block Number</Text>
+              <Text style={[styles.receiptVal, { color: theme.text }]}>#{receipt?.blockNumber}</Text>
             </View>
 
             <View style={styles.receiptLine}>
-              <Text style={styles.receiptLabel}>Network Node</Text>
-              <Text style={styles.receiptVal}>{receipt?.network}</Text>
+              <Text style={[styles.receiptLabel, { color: theme.textMuted }]}>Network</Text>
+              <Text style={[styles.receiptVal, { color: theme.text }]} numberOfLines={1}>
+                {receipt?.network}
+              </Text>
             </View>
 
-            <TouchableOpacity style={styles.modalCloseBtn} onPress={handleCloseModal}>
+            <TouchableOpacity
+              style={[styles.modalCloseBtn, { backgroundColor: theme.success }]}
+              onPress={handleCloseModal}
+            >
               <Text style={styles.modalCloseBtnText}>Acknowledge Registry</Text>
             </TouchableOpacity>
           </View>
@@ -289,38 +303,22 @@ export const AddPasswordScreen: React.FC<AddPasswordScreenProps> = ({ onBack }) 
 };
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: colors.dark.background,
-  },
-  scrollContent: {
-    padding: layout.spacing.lg,
-  },
+  container: { flex: 1 },
+  scrollContent: { padding: layout.spacing.lg },
   header: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
     marginBottom: layout.spacing.lg,
   },
-  backBtn: {
-    color: colors.dark.textMuted,
-    fontSize: 16,
-    fontWeight: "700",
-  },
-  headerTitle: {
-    color: "#FFF",
-    fontSize: 18,
-    fontWeight: "800",
-  },
+  backBtn: { fontSize: 16, fontWeight: "700" },
+  headerTitle: { fontSize: 18, fontWeight: "800" },
   card: {
-    backgroundColor: colors.dark.cardBg,
-    borderColor: colors.dark.cardBorder,
     borderWidth: 1,
     borderRadius: layout.borderRadius.large,
     padding: layout.spacing.lg,
   },
   inputLabel: {
-    color: colors.dark.textMuted,
     fontSize: 12,
     fontWeight: "700",
     textTransform: "uppercase",
@@ -335,53 +333,31 @@ const styles = StyleSheet.create({
   catTab: {
     flex: 1,
     paddingVertical: 10,
-    backgroundColor: "rgba(255, 255, 255, 0.05)",
+    backgroundColor: "rgba(148, 163, 184, 0.14)",
     alignItems: "center",
     borderRadius: layout.borderRadius.medium - 4,
   },
-  catTabActive: {
-    backgroundColor: colors.dark.primary,
-  },
-  catTabText: {
-    color: colors.dark.textMuted,
-    fontSize: 13,
-    fontWeight: "700",
-  },
-  catTabTextActive: {
-    color: "#FFF",
-  },
+  catTabText: { fontSize: 13, fontWeight: "700" },
   input: {
-    backgroundColor: colors.dark.inputBg,
-    borderColor: colors.dark.cardBorder,
     borderWidth: 1,
     borderRadius: layout.borderRadius.medium - 4,
     padding: 14,
-    color: "#FFF",
     fontSize: 15,
   },
-  textArea: {
-    height: 80,
-    textAlignVertical: "top",
-  },
+  textArea: { height: 80, textAlignVertical: "top" },
   btn: {
-    backgroundColor: colors.dark.primary,
     padding: 16,
     borderRadius: layout.borderRadius.medium,
     alignItems: "center",
     marginTop: layout.spacing.lg,
   },
-  btnText: {
-    color: "#FFF",
-    fontSize: 16,
-    fontWeight: "700",
-  },
+  btnText: { color: "#FFF", fontSize: 16, fontWeight: "700" },
   loadingContainer: {
     alignItems: "center",
     padding: layout.spacing.lg,
     marginTop: layout.spacing.sm,
   },
   loadingPhase: {
-    color: colors.dark.accent,
     fontSize: 13,
     fontWeight: "600",
     marginTop: 12,
@@ -395,61 +371,33 @@ const styles = StyleSheet.create({
     padding: layout.spacing.lg,
   },
   modalContent: {
-    backgroundColor: "#1E293B",
-    borderColor: "rgba(255, 255, 255, 0.1)",
+    borderColor: "rgba(148, 163, 184, 0.25)",
     borderWidth: 1,
     borderRadius: layout.borderRadius.large,
     padding: layout.spacing.xl,
     width: "100%",
     alignItems: "center",
   },
-  modalIcon: {
-    fontSize: 48,
-    marginBottom: layout.spacing.sm,
-  },
-  modalHeader: {
-    color: "#FFF",
-    fontSize: 20,
-    fontWeight: "800",
-  },
-  modalSub: {
-    color: colors.dark.textMuted,
-    fontSize: 12,
-    marginTop: 4,
-    marginBottom: layout.spacing.lg,
-    textAlign: "center",
-  },
+  modalIcon: { fontSize: 48, marginBottom: layout.spacing.sm },
+  modalHeader: { fontSize: 20, fontWeight: "800", textAlign: "center" },
+  modalSub: { fontSize: 12, marginTop: 4, marginBottom: layout.spacing.lg, textAlign: "center" },
   receiptLine: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
     width: "100%",
-    borderBottomColor: "rgba(255, 255, 255, 0.05)",
+    borderBottomColor: "rgba(148, 163, 184, 0.15)",
     borderBottomWidth: 1,
     paddingVertical: 12,
   },
-  receiptLabel: {
-    color: colors.dark.textMuted,
-    fontSize: 13,
-    fontWeight: "600",
-  },
-  receiptVal: {
-    color: "#FFF",
-    fontSize: 13,
-    fontWeight: "700",
-    maxWidth: "50%",
-  },
+  receiptLabel: { fontSize: 13, fontWeight: "600" },
+  receiptVal: { fontSize: 13, fontWeight: "700", maxWidth: "55%" },
   modalCloseBtn: {
-    backgroundColor: colors.dark.success,
     width: "100%",
     padding: 16,
     borderRadius: layout.borderRadius.medium,
     alignItems: "center",
     marginTop: layout.spacing.xl,
   },
-  modalCloseBtnText: {
-    color: "#FFF",
-    fontSize: 15,
-    fontWeight: "800",
-  },
+  modalCloseBtnText: { color: "#FFF", fontSize: 15, fontWeight: "800" },
 });

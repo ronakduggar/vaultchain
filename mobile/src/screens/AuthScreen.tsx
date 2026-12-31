@@ -10,26 +10,58 @@ import {
   Alert,
   ActivityIndicator,
 } from "react-native";
-import { useDispatch } from "react-redux";
-import { setCredentials, setSessionKey } from "../redux/authSlice";
-import { colors, layout } from "../theme/theme";
-import { deriveMasterKey, hashSHA256 } from "../utils/encryption";
+import { useDispatch, useSelector } from "react-redux";
+import { RootState } from "../redux/store";
+import {
+  setCredentials,
+  setSessionKey,
+  unlockVault,
+  updateWalletAddress,
+  setHasPin,
+  logout,
+} from "../redux/authSlice";
+import { clearVault } from "../redux/vaultSlice";
+import { getThemeColors, layout } from "../theme/theme";
+import {
+  deriveMasterKey,
+  deriveLoginHash,
+  generateSaltHex,
+  hashPin,
+  isEthAddress,
+} from "../utils/encryption";
 import api from "../services/apiService";
+import { resetSimulatedChain } from "../services/ethersService";
+import { resetSimulatedIPFS } from "../services/ipfsService";
 
-export const AuthScreen: React.FC = () => {
+interface AuthScreenProps {
+  unlockMode?: boolean;
+  onResetNavigation?: () => void;
+}
+
+export const AuthScreen: React.FC<AuthScreenProps> = ({
+  unlockMode = false,
+  onResetNavigation,
+}) => {
   const dispatch = useDispatch();
+  const themeMode = useSelector((state: RootState) => state.theme.mode);
+  const currentUser = useSelector((state: RootState) => state.auth.user);
+  const theme = getThemeColors(themeMode);
+
   const [isLogin, setIsLogin] = useState(true);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
+
   const [pinSetupMode, setPinSetupMode] = useState(false);
   const [pinCode, setPinCode] = useState("");
+  const [sessionSalt, setSessionSalt] = useState("");
+
   const [walletSetupMode, setWalletSetupMode] = useState(false);
-  const [walletAddr, setWalletAddr] = useState("");
+  const [walletInput, setWalletInput] = useState("");
 
   const getPasswordStrength = () => {
-    if (password.length === 0) return { label: "", color: "#FFF", score: 0 };
+    if (password.length === 0) return { label: "", color: theme.textMuted, score: 0 };
     let score = 0;
     if (password.length >= 8) score++;
     if (password.length >= 12) score++;
@@ -40,72 +72,114 @@ export const AuthScreen: React.FC = () => {
     switch (score) {
       case 1:
       case 2:
-        return { label: "Weak", color: colors.dark.danger, score: 20 };
+        return { label: "Weak", color: theme.danger, score: 25 };
       case 3:
       case 4:
-        return { label: "Fair", color: colors.dark.warning, score: 60 };
+        return { label: "Fair", color: theme.warning, score: 65 };
       case 5:
-        return { label: "Strong", color: colors.dark.success, score: 100 };
+        return { label: "Strong", color: theme.success, score: 100 };
       default:
-        return { label: "Very Weak", color: colors.dark.danger, score: 10 };
+        return { label: "Very Weak", color: theme.danger, score: 10 };
     }
   };
 
+  const handleUnlock = async () => {
+    const targetEmail = currentUser?.email;
+    if (!targetEmail || !password) {
+      Alert.alert("Error", "Enter your master password to unlock.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      let salt = currentUser?.salt || "";
+      if (!salt) {
+        const saltRes = await api.get(`/auth/salt?email=${encodeURIComponent(targetEmail)}`);
+        salt = saltRes.data.salt;
+      }
+      const key = deriveMasterKey(password, salt);
+      const loginHash = deriveLoginHash(key);
+
+      await api.post("/auth/login", { email: targetEmail, loginHash });
+      setPassword("");
+      dispatch(unlockVault(key));
+    } catch (err: any) {
+      const errMsg = err.response?.data?.message || err.message || "Unlock failed";
+      Alert.alert("Unlock Failed", errMsg);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleFullSignOut = async () => {
+    try {
+      await api.post("/auth/logout");
+    } catch {
+      // best-effort server revocation
+    }
+    resetSimulatedChain();
+    resetSimulatedIPFS();
+    dispatch(clearVault());
+    dispatch(logout());
+    onResetNavigation?.();
+  };
+
   const handleAuth = async () => {
-    if (!email || !password || (!isLogin && !name)) {
+    const trimmedEmail = email.trim().toLowerCase();
+    const trimmedName = name.trim();
+
+    if (!trimmedEmail || !password || (!isLogin && !trimmedName)) {
       Alert.alert("Error", "Please fill in all fields");
+      return;
+    }
+    if (!isLogin && password.length < 8) {
+      Alert.alert("Error", "Master password must be at least 8 characters.");
       return;
     }
 
     setLoading(true);
     try {
       if (isLogin) {
-        // 1. Fetch Salt
-        const saltRes = await api.get(`/auth/salt?email=${encodeURIComponent(email)}`);
+        const saltRes = await api.get(`/auth/salt?email=${encodeURIComponent(trimmedEmail)}`);
         const { salt } = saltRes.data;
 
-        // 2. Derive Key and Login Hash
         const key = deriveMasterKey(password, salt);
-        const loginHash = hashSHA256(key);
+        const loginHash = deriveLoginHash(key);
 
-        // 3. Login
         const loginRes = await api.post("/auth/login", {
-          email,
+          email: trimmedEmail,
           loginHash,
         });
 
         const { token, user } = loginRes.data;
+        setPassword("");
         dispatch(setCredentials({ token, user }));
         dispatch(setSessionKey(key));
+        setSessionSalt(user.salt || salt);
 
-        // Prompt PIN code configuration
-        setPinSetupMode(true);
+        if (!user.hasPin) {
+          setPinSetupMode(true);
+        }
       } else {
-        // Registration Flow
-        // 1. Create client-side Salt
-        const salt = "salt-" + hashSHA256(email + Date.now().toString()).slice(0, 16);
-        
-        // 2. Derive derived Key and Login Hash
+        const salt = generateSaltHex(16);
         const key = deriveMasterKey(password, salt);
-        const loginHash = hashSHA256(key);
+        const loginHash = deriveLoginHash(key);
 
-        // 3. Register
         const regRes = await api.post("/auth/register", {
-          name,
-          email,
+          name: trimmedName,
+          email: trimmedEmail,
           loginHash,
           salt,
         });
 
         const { token, user } = regRes.data;
+        setPassword("");
         dispatch(setCredentials({ token, user }));
         dispatch(setSessionKey(key));
-
-        // Prompt PIN code configuration
+        setSessionSalt(salt);
         setPinSetupMode(true);
       }
     } catch (err: any) {
-      console.error(err);
       const errMsg = err.response?.data?.message || err.message || "Request failed";
       Alert.alert("Authentication Failed", errMsg);
     } finally {
@@ -114,68 +188,124 @@ export const AuthScreen: React.FC = () => {
   };
 
   const handlePinSetup = async () => {
-    if (pinCode.length < 4) {
-      Alert.alert("Error", "PIN must be at least 4 digits");
+    if (!/^\d{4,8}$/.test(pinCode)) {
+      Alert.alert("Error", "PIN must be 4 to 8 digits.");
       return;
     }
 
+    const salt = sessionSalt || currentUser?.salt || generateSaltHex(16);
     setLoading(true);
     try {
-      const pinHash = hashSHA256(pinCode);
+      const pinHash = hashPin(pinCode, salt);
       await api.post("/auth/pin-setup", { pinHash });
+      setPinCode("");
+      dispatch(setHasPin(true));
       setPinSetupMode(false);
-      
-      // Move to MetaMask link setup
       setWalletSetupMode(true);
     } catch (err: any) {
-      Alert.alert("PIN Setup Failed", err.message);
+      const errMsg = err.response?.data?.message || err.message || "PIN setup failed";
+      Alert.alert("PIN Setup Failed", errMsg);
     } finally {
       setLoading(false);
     }
   };
 
   const handleWalletConnect = async () => {
+    const trimmed = walletInput.trim();
+    if (!isEthAddress(trimmed)) {
+      Alert.alert("Invalid Address", "Enter a valid 0x-prefixed 40-character Ethereum address.");
+      return;
+    }
+
     setLoading(true);
     try {
-      // Simulate MetaMask wallet deep linking and linking address
-      const simulatedAddress = "0x71C7656EC7ab88b098defB751B7401B5f6d8976F";
-      await api.post("/users/wallet-connect", { walletAddress: simulatedAddress });
-      setWalletAddr(simulatedAddress);
-
-      Alert.alert("Success", "MetaMask Wallet connected successfully!");
+      await api.post("/users/wallet-connect", { walletAddress: trimmed });
+      dispatch(updateWalletAddress(trimmed));
+      setWalletInput("");
+      Alert.alert("Success", "Ethereum wallet address linked to your account.");
       setWalletSetupMode(false);
     } catch (err: any) {
-      Alert.alert("Wallet Connect Failed", err.message);
+      const errMsg = err.response?.data?.message || err.message || "Wallet link failed";
+      Alert.alert("Wallet Connect Failed", errMsg);
     } finally {
       setLoading(false);
     }
   };
 
-  const skipWallet = () => {
-    setWalletSetupMode(false);
-  };
+  if (unlockMode && !pinSetupMode && !walletSetupMode) {
+    return (
+      <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
+        <ScrollView contentContainerStyle={styles.scrollContent}>
+          <View style={[styles.card, { backgroundColor: theme.cardBg, borderColor: theme.cardBorder }]}>
+            <Text style={[styles.headerText, { color: theme.text }]}>Vault Locked</Text>
+            <Text style={[styles.subText, { color: theme.textMuted }]}>
+              Enter the master password for {currentUser?.email} to decrypt your session.
+            </Text>
+
+            <TextInput
+              style={[
+                styles.input,
+                { backgroundColor: theme.inputBg, borderColor: theme.cardBorder, color: theme.text },
+              ]}
+              placeholder="Master Password"
+              placeholderTextColor={theme.textMuted}
+              secureTextEntry
+              value={password}
+              onChangeText={setPassword}
+            />
+
+            <TouchableOpacity style={[styles.btn, { backgroundColor: theme.primary }]} onPress={handleUnlock}>
+              {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.btnText}>Unlock Vault</Text>}
+            </TouchableOpacity>
+
+            <TouchableOpacity style={styles.skipLink} onPress={handleFullSignOut}>
+              <Text style={[styles.skipLinkText, { color: theme.textMuted }]}>Sign Out</Text>
+            </TouchableOpacity>
+          </View>
+        </ScrollView>
+      </SafeAreaView>
+    );
+  }
 
   if (pinSetupMode) {
     return (
-      <SafeAreaView style={styles.container}>
-        <View style={styles.card}>
-          <Text style={styles.headerText}>Set Secure PIN</Text>
-          <Text style={styles.subText}>Configure a 4-digit PIN for quick unlocks.</Text>
-          
-          <TextInput
-            style={styles.input}
-            placeholder="Enter 4-Digit PIN"
-            placeholderTextColor={colors.dark.textMuted}
-            keyboardType="number-pad"
-            maxLength={4}
-            secureTextEntry
-            value={pinCode}
-            onChangeText={setPinCode}
-          />
+      <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
+        <View style={styles.centeredWrap}>
+          <View style={[styles.card, { backgroundColor: theme.cardBg, borderColor: theme.cardBorder }]}>
+            <Text style={[styles.headerText, { color: theme.text }]}>Set Secure PIN</Text>
+            <Text style={[styles.subText, { color: theme.textMuted }]}>
+              Configure a 4-8 digit PIN (salted PBKDF2 + server bcrypt).
+            </Text>
 
-          <TouchableOpacity style={styles.btn} onPress={handlePinSetup}>
-            {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.btnText}>Confirm PIN</Text>}
-          </TouchableOpacity>
+            <TextInput
+              style={[
+                styles.input,
+                { backgroundColor: theme.inputBg, borderColor: theme.cardBorder, color: theme.text },
+              ]}
+              placeholder="Enter 4-8 Digit PIN"
+              placeholderTextColor={theme.textMuted}
+              keyboardType="number-pad"
+              maxLength={8}
+              secureTextEntry
+              value={pinCode}
+              onChangeText={setPinCode}
+            />
+
+            <TouchableOpacity style={[styles.btn, { backgroundColor: theme.primary }]} onPress={handlePinSetup}>
+              {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.btnText}>Confirm PIN</Text>}
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.skipLink}
+              onPress={() => {
+                setPinCode("");
+                setPinSetupMode(false);
+                setWalletSetupMode(true);
+              }}
+            >
+              <Text style={[styles.skipLinkText, { color: theme.textMuted }]}>Skip for Now</Text>
+            </TouchableOpacity>
+          </View>
         </View>
       </SafeAreaView>
     );
@@ -183,22 +313,38 @@ export const AuthScreen: React.FC = () => {
 
   if (walletSetupMode) {
     return (
-      <SafeAreaView style={styles.container}>
-        <View style={styles.card}>
-          <Text style={styles.headerText}>Link Ethereum Wallet</Text>
-          <Text style={styles.subText}>Link Coinbase Wallet or MetaMask for storing credentials immutable hashes.</Text>
-          
-          <TouchableOpacity style={[styles.btn, styles.walletBtn]} onPress={handleWalletConnect}>
-            <Text style={styles.btnText}>🦊 Connect MetaMask Mobile</Text>
-          </TouchableOpacity>
+      <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
+        <View style={styles.centeredWrap}>
+          <View style={[styles.card, { backgroundColor: theme.cardBg, borderColor: theme.cardBorder }]}>
+            <Text style={[styles.headerText, { color: theme.text }]}>Link Ethereum Wallet</Text>
+            <Text style={[styles.subText, { color: theme.textMuted }]}>
+              Paste your public Ethereum wallet address (WalletConnect deep-linking is not bundled in this build).
+            </Text>
 
-          <TouchableOpacity style={[styles.btn, styles.walletBtnSecondary]} onPress={handleWalletConnect}>
-            <Text style={styles.btnText}>🛡️ Connect Coinbase Wallet</Text>
-          </TouchableOpacity>
+            <TextInput
+              style={[
+                styles.input,
+                { backgroundColor: theme.inputBg, borderColor: theme.cardBorder, color: theme.text },
+              ]}
+              placeholder="0x..."
+              placeholderTextColor={theme.textMuted}
+              autoCapitalize="none"
+              autoCorrect={false}
+              value={walletInput}
+              onChangeText={setWalletInput}
+            />
 
-          <TouchableOpacity style={styles.skipLink} onPress={skipWallet}>
-            <Text style={styles.skipLinkText}>Configure Wallet Later</Text>
-          </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.btn, { backgroundColor: theme.primary }]}
+              onPress={handleWalletConnect}
+            >
+              {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.btnText}>Link Wallet Address</Text>}
+            </TouchableOpacity>
+
+            <TouchableOpacity style={styles.skipLink} onPress={() => setWalletSetupMode(false)}>
+              <Text style={[styles.skipLinkText, { color: theme.textMuted }]}>Configure Wallet Later</Text>
+            </TouchableOpacity>
+          </View>
         </View>
       </SafeAreaView>
     );
@@ -207,43 +353,49 @@ export const AuthScreen: React.FC = () => {
   const strength = getPasswordStrength();
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
       <ScrollView contentContainerStyle={styles.scrollContent}>
         <View style={styles.headerContainer}>
-          <Text style={styles.logoTitle}>VAULTCHAIN</Text>
-          <Text style={styles.tagline}>Military Grade Decentralized Crypt</Text>
+          <Text style={[styles.logoTitle, { color: theme.text }]}>VAULTCHAIN</Text>
+          <Text style={[styles.tagline, { color: theme.accent }]}>Zero-Knowledge Decentralized Crypt</Text>
         </View>
 
-        <View style={styles.card}>
+        <View style={[styles.card, { backgroundColor: theme.cardBg, borderColor: theme.cardBorder }]}>
           <View style={styles.tabContainer}>
             <TouchableOpacity
-              style={[styles.tab, isLogin ? styles.activeTab : null]}
+              style={[styles.tab, isLogin ? { backgroundColor: theme.primary } : null]}
               onPress={() => setIsLogin(true)}
             >
-              <Text style={[styles.tabText, isLogin ? styles.activeTabText : null]}>Login</Text>
+              <Text style={[styles.tabText, { color: isLogin ? "#FFF" : theme.textMuted }]}>Login</Text>
             </TouchableOpacity>
             <TouchableOpacity
-              style={[styles.tab, !isLogin ? styles.activeTab : null]}
+              style={[styles.tab, !isLogin ? { backgroundColor: theme.primary } : null]}
               onPress={() => setIsLogin(false)}
             >
-              <Text style={[styles.tabText, !isLogin ? styles.activeTabText : null]}>Register</Text>
+              <Text style={[styles.tabText, { color: !isLogin ? "#FFF" : theme.textMuted }]}>Register</Text>
             </TouchableOpacity>
           </View>
 
           {!isLogin && (
             <TextInput
-              style={styles.input}
+              style={[
+                styles.input,
+                { backgroundColor: theme.inputBg, borderColor: theme.cardBorder, color: theme.text },
+              ]}
               placeholder="Full Name"
-              placeholderTextColor={colors.dark.textMuted}
+              placeholderTextColor={theme.textMuted}
               value={name}
               onChangeText={setName}
             />
           )}
 
           <TextInput
-            style={styles.input}
+            style={[
+              styles.input,
+              { backgroundColor: theme.inputBg, borderColor: theme.cardBorder, color: theme.text },
+            ]}
             placeholder="Email Address"
-            placeholderTextColor={colors.dark.textMuted}
+            placeholderTextColor={theme.textMuted}
             keyboardType="email-address"
             autoCapitalize="none"
             value={email}
@@ -251,9 +403,12 @@ export const AuthScreen: React.FC = () => {
           />
 
           <TextInput
-            style={styles.input}
+            style={[
+              styles.input,
+              { backgroundColor: theme.inputBg, borderColor: theme.cardBorder, color: theme.text },
+            ]}
             placeholder="Master Password"
-            placeholderTextColor={colors.dark.textMuted}
+            placeholderTextColor={theme.textMuted}
             secureTextEntry
             value={password}
             onChangeText={setPassword}
@@ -269,13 +424,11 @@ export const AuthScreen: React.FC = () => {
                   ]}
                 />
               </View>
-              <Text style={[styles.strengthLabel, { color: strength.color }]}>
-                {strength.label}
-              </Text>
+              <Text style={[styles.strengthLabel, { color: strength.color }]}>{strength.label}</Text>
             </View>
           )}
 
-          <TouchableOpacity style={styles.btn} onPress={handleAuth}>
+          <TouchableOpacity style={[styles.btn, { backgroundColor: theme.primary }]} onPress={handleAuth}>
             {loading ? (
               <ActivityIndicator color="#FFF" />
             ) : (
@@ -291,7 +444,11 @@ export const AuthScreen: React.FC = () => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: colors.dark.background,
+  },
+  centeredWrap: {
+    flex: 1,
+    justifyContent: "center",
+    padding: layout.spacing.lg,
   },
   scrollContent: {
     flexGrow: 1,
@@ -303,47 +460,35 @@ const styles = StyleSheet.create({
     marginBottom: layout.spacing.xl,
   },
   logoTitle: {
-    fontFamily: "System",
     fontSize: 34,
     fontWeight: "900",
-    color: "#FFF",
     letterSpacing: 2,
   },
   tagline: {
     fontSize: 14,
     fontWeight: "600",
-    color: colors.dark.accent,
     marginTop: 4,
   },
   card: {
-    backgroundColor: colors.dark.cardBg,
-    borderColor: colors.dark.cardBorder,
     borderWidth: 1,
     borderRadius: layout.borderRadius.large,
     padding: layout.spacing.xl,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.25,
-    shadowRadius: 24,
-    elevation: 6,
   },
   headerText: {
     fontSize: 22,
     fontWeight: "800",
-    color: "#FFF",
     textAlign: "center",
     marginBottom: 8,
   },
   subText: {
     fontSize: 14,
-    color: colors.dark.textMuted,
     textAlign: "center",
     marginBottom: layout.spacing.lg,
     lineHeight: 20,
   },
   tabContainer: {
     flexDirection: "row",
-    backgroundColor: "rgba(255, 255, 255, 0.05)",
+    backgroundColor: "rgba(148, 163, 184, 0.12)",
     borderRadius: layout.borderRadius.medium,
     padding: 4,
     marginBottom: layout.spacing.lg,
@@ -354,58 +499,33 @@ const styles = StyleSheet.create({
     alignItems: "center",
     borderRadius: layout.borderRadius.medium - 2,
   },
-  activeTab: {
-    backgroundColor: colors.dark.primary,
-  },
   tabText: {
-    color: colors.dark.textMuted,
     fontSize: 15,
     fontWeight: "700",
   },
-  activeTabText: {
-    color: "#FFF",
-  },
   input: {
-    backgroundColor: colors.dark.inputBg,
-    borderColor: colors.dark.cardBorder,
     borderWidth: 1,
     borderRadius: layout.borderRadius.medium,
     padding: 16,
-    color: "#FFF",
     fontSize: 16,
     marginBottom: layout.spacing.md,
   },
   btn: {
-    backgroundColor: colors.dark.primary,
     padding: 18,
     borderRadius: layout.borderRadius.medium,
     alignItems: "center",
     marginTop: layout.spacing.sm,
-    shadowColor: colors.dark.primary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 4,
   },
   btnText: {
     color: "#FFF",
     fontSize: 16,
     fontWeight: "700",
   },
-  walletBtn: {
-    backgroundColor: "#F6851B",
-    marginTop: layout.spacing.md,
-  },
-  walletBtnSecondary: {
-    backgroundColor: "#0052FF",
-    marginTop: layout.spacing.md,
-  },
   skipLink: {
     alignItems: "center",
     marginTop: layout.spacing.lg,
   },
   skipLinkText: {
-    color: colors.dark.textMuted,
     fontSize: 14,
     fontWeight: "600",
     textDecorationLine: "underline",
@@ -418,7 +538,7 @@ const styles = StyleSheet.create({
   strengthBarBg: {
     flex: 1,
     height: 6,
-    backgroundColor: "rgba(255, 255, 255, 0.1)",
+    backgroundColor: "rgba(148, 163, 184, 0.2)",
     borderRadius: 3,
     marginRight: 10,
     overflow: "hidden",
@@ -430,7 +550,7 @@ const styles = StyleSheet.create({
   strengthLabel: {
     fontSize: 12,
     fontWeight: "700",
-    width: 70,
+    width: 75,
     textAlign: "right",
   },
 });

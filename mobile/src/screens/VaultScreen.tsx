@@ -11,7 +11,7 @@ import {
 } from "react-native";
 import { useSelector, useDispatch } from "react-redux";
 import { RootState } from "../redux/store";
-import { colors, layout } from "../theme/theme";
+import { getThemeColors, layout } from "../theme/theme";
 import { deleteVaultItem, toggleFavorite, VaultItem } from "../redux/vaultSlice";
 import { deleteRecordOnChain } from "../services/ethersService";
 import api from "../services/apiService";
@@ -27,6 +27,8 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
 }) => {
   const dispatch = useDispatch();
   const items = useSelector((state: RootState) => state.vault.items);
+  const themeMode = useSelector((state: RootState) => state.theme.mode);
+  const theme = getThemeColors(themeMode);
 
   const [search, setSearch] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("All");
@@ -34,11 +36,11 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
 
   const categories = ["All", "Logins", "Cards", "Secure Notes"];
 
-  // Filtering logic
   const filteredItems = items.filter((item) => {
+    const query = search.toLowerCase();
     const matchesSearch =
-      item.websiteName.toLowerCase().includes(search.toLowerCase()) ||
-      item.username.toLowerCase().includes(search.toLowerCase());
+      item.websiteName.toLowerCase().includes(query) ||
+      item.username.toLowerCase().includes(query);
 
     const matchesCategory =
       selectedCategory === "All" ||
@@ -50,29 +52,30 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
   const handleDelete = (item: VaultItem) => {
     Alert.alert(
       "Confirm Removal",
-      `Are you sure you want to delete ${item.websiteName}? This will perform a transaction to delete the pointer from Ethereum.`,
+      `Delete ${item.websiteName}? This soft-deletes record index ${item.blockchainIndex} in the registry.`,
       [
         { text: "Cancel", style: "cancel" },
         {
-          text: "Delete Registry Pointer",
+          text: "Delete Record",
           style: "destructive",
           onPress: async () => {
             try {
-              // 1. Send transaction to contract
-              await deleteRecordOnChain(item.blockchainIndex);
-
-              // 2. Post transaction logs to backend
-              await api.post("/transactions/log", {
-                txHash: "0x" + [...Array(64)].map(() => Math.floor(Math.random() * 16).toString(16)).join(""),
-                ipfsHash: item.ipfsHash,
-                actionType: "DELETE",
-                gasUsed: 14210,
-                blockNumber: 12053495,
-              });
-
-              // 3. Remove local cache
+              const receipt = await deleteRecordOnChain(item.blockchainIndex);
               dispatch(deleteVaultItem(item.id));
-              Alert.alert("Success", "Password deleted from local and blockchain registries.");
+
+              try {
+                await api.post("/transactions/log", {
+                  txHash: receipt.txHash,
+                  ipfsHash: item.ipfsHash,
+                  actionType: "DELETE",
+                  gasUsed: receipt.gasUsed,
+                  blockNumber: receipt.blockNumber,
+                });
+              } catch (syncErr: any) {
+                console.warn("Failed to sync delete audit log:", syncErr.message);
+              }
+
+              Alert.alert("Success", "Password deleted from local and registry storage.");
             } catch (err: any) {
               Alert.alert("Deletion Failed", err.message);
             }
@@ -82,86 +85,85 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
     );
   };
 
-  const renderItem = ({ item }: { item: VaultItem }) => {
-    const isFav = item.isFavorite;
-
-    return (
-      <View style={[styles.card, isGridView ? styles.gridCard : styles.listCard]}>
-        <TouchableOpacity style={styles.cardMain} onPress={() => onSelectItem(item)}>
-          <View style={styles.cardHeader}>
-            <View style={styles.logoPlaceholder}>
-              <Text style={styles.logoLetter}>
-                {item.websiteName ? item.websiteName.charAt(0).toUpperCase() : "🔑"}
-              </Text>
-            </View>
-            <TouchableOpacity onPress={() => dispatch(toggleFavorite(item.id))}>
-              <Text style={styles.favoriteIcon}>{isFav ? "⭐️" : "☆"}</Text>
-            </TouchableOpacity>
-          </View>
-          
-          <View style={styles.cardBody}>
-            <Text style={styles.cardTitle} numberOfLines={1}>
-              {item.websiteName}
-            </Text>
-            <Text style={styles.cardUser} numberOfLines={1}>
-              {item.username}
+  const renderItem = ({ item }: { item: VaultItem }) => (
+    <View
+      style={[
+        styles.card,
+        { backgroundColor: theme.cardBg, borderColor: theme.cardBorder },
+        isGridView ? styles.gridCard : styles.listCard,
+      ]}
+    >
+      <TouchableOpacity style={styles.cardMain} onPress={() => onSelectItem(item)}>
+        <View style={styles.cardHeader}>
+          <View style={styles.logoPlaceholder}>
+            <Text style={[styles.logoLetter, { color: theme.text }]}>
+              {item.websiteName ? item.websiteName.charAt(0).toUpperCase() : "🔑"}
             </Text>
           </View>
-        </TouchableOpacity>
-
-        <View style={styles.cardFooter}>
-          <Text style={styles.categoryBadge}>{item.category}</Text>
-          <TouchableOpacity onPress={() => handleDelete(item)}>
-            <Text style={styles.deleteBtn}>🗑️</Text>
+          <TouchableOpacity onPress={() => dispatch(toggleFavorite(item.id))}>
+            <Text style={[styles.favoriteIcon, { color: theme.warning }]}>
+              {item.isFavorite ? "⭐️" : "☆"}
+            </Text>
           </TouchableOpacity>
         </View>
+
+        <View style={styles.cardBody}>
+          <Text style={[styles.cardTitle, { color: theme.text }]} numberOfLines={1}>
+            {item.websiteName}
+          </Text>
+          <Text style={[styles.cardUser, { color: theme.textMuted }]} numberOfLines={1}>
+            {item.username}
+          </Text>
+        </View>
+      </TouchableOpacity>
+
+      <View style={styles.cardFooter}>
+        <Text style={[styles.categoryBadge, { color: theme.accent }]}>{item.category}</Text>
+        <TouchableOpacity onPress={() => handleDelete(item)}>
+          <Text style={styles.deleteBtn}>🗑️</Text>
+        </TouchableOpacity>
       </View>
-    );
-  };
+    </View>
+  );
 
   return (
-    <SafeAreaView style={styles.container}>
-      {/* Search Header */}
+    <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
       <View style={styles.searchHeader}>
         <TextInput
-          style={styles.searchInput}
+          style={[
+            styles.searchInput,
+            { backgroundColor: theme.inputBg, borderColor: theme.cardBorder, color: theme.text },
+          ]}
           placeholder="Search credential vault..."
-          placeholderTextColor={colors.dark.textMuted}
+          placeholderTextColor={theme.textMuted}
           value={search}
           onChangeText={setSearch}
         />
         <TouchableOpacity
-          style={styles.toggleViewBtn}
+          style={[styles.toggleViewBtn, { borderColor: theme.cardBorder }]}
           onPress={() => setIsGridView(!isGridView)}
         >
           <Text style={{ fontSize: 18 }}>{isGridView ? "📊" : "📱"}</Text>
         </TouchableOpacity>
       </View>
 
-      {/* Category Slider */}
       <View style={styles.categoriesContainer}>
-        {categories.map((cat) => (
-          <TouchableOpacity
-            key={cat}
-            style={[
-              styles.categoryTab,
-              selectedCategory === cat ? styles.categoryTabActive : null,
-            ]}
-            onPress={() => setSelectedCategory(cat)}
-          >
-            <Text
-              style={[
-                styles.categoryTabText,
-                selectedCategory === cat ? styles.categoryTabTextActive : null,
-              ]}
+        {categories.map((cat) => {
+          const active = selectedCategory === cat;
+          return (
+            <TouchableOpacity
+              key={cat}
+              style={[styles.categoryTab, active ? { backgroundColor: theme.primary } : null]}
+              onPress={() => setSelectedCategory(cat)}
             >
-              {cat}
-            </Text>
-          </TouchableOpacity>
-        ))}
+              <Text style={[styles.categoryTabText, { color: active ? "#FFF" : theme.textMuted }]}>
+                {cat}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
       </View>
 
-      {/* Vault List */}
       <FlatList
         data={filteredItems}
         keyExtractor={(item) => item.id}
@@ -171,9 +173,11 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
         contentContainerStyle={styles.listContent}
         ListEmptyComponent={
           <View style={styles.emptyContainer}>
-            <Text style={styles.emptyText}>No credentials match your query.</Text>
+            <Text style={[styles.emptyText, { color: theme.textMuted }]}>
+              No credentials match your query.
+            </Text>
             <TouchableOpacity
-              style={styles.emptyAddBtn}
+              style={[styles.emptyAddBtn, { backgroundColor: theme.primary }]}
               onPress={() => onNavigate("AddPassword")}
             >
               <Text style={styles.emptyAddBtnText}>Add Credentials</Text>
@@ -188,7 +192,6 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: colors.dark.background,
   },
   searchHeader: {
     flexDirection: "row",
@@ -198,25 +201,22 @@ const styles = StyleSheet.create({
   },
   searchInput: {
     flex: 1,
-    backgroundColor: colors.dark.inputBg,
-    borderColor: colors.dark.cardBorder,
     borderWidth: 1,
     borderRadius: layout.borderRadius.medium,
     padding: 14,
-    color: "#FFF",
     fontSize: 16,
   },
   toggleViewBtn: {
-    backgroundColor: "rgba(255, 255, 255, 0.08)",
+    backgroundColor: "rgba(148, 163, 184, 0.14)",
     padding: 14,
     borderRadius: layout.borderRadius.medium,
-    borderColor: colors.dark.cardBorder,
     borderWidth: 1,
     justifyContent: "center",
     alignItems: "center",
   },
   categoriesContainer: {
     flexDirection: "row",
+    flexWrap: "wrap",
     paddingHorizontal: layout.spacing.lg,
     marginVertical: layout.spacing.md,
     gap: 8,
@@ -225,26 +225,17 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: 16,
     borderRadius: layout.borderRadius.round,
-    backgroundColor: "rgba(255, 255, 255, 0.05)",
-  },
-  categoryTabActive: {
-    backgroundColor: colors.dark.primary,
+    backgroundColor: "rgba(148, 163, 184, 0.14)",
   },
   categoryTabText: {
-    color: colors.dark.textMuted,
     fontSize: 13,
     fontWeight: "700",
   },
-  categoryTabTextActive: {
-    color: "#FFF",
-  },
   listContent: {
     paddingHorizontal: layout.spacing.lg,
-    paddingBottom: 80,
+    paddingBottom: 96,
   },
   card: {
-    backgroundColor: colors.dark.cardBg,
-    borderColor: colors.dark.cardBorder,
     borderWidth: 1,
     borderRadius: layout.borderRadius.large,
     padding: layout.spacing.md,
@@ -269,29 +260,25 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: layout.borderRadius.medium - 4,
-    backgroundColor: "rgba(255, 255, 255, 0.05)",
+    backgroundColor: "rgba(148, 163, 184, 0.14)",
     alignItems: "center",
     justifyContent: "center",
   },
   logoLetter: {
-    color: "#FFF",
     fontSize: 16,
     fontWeight: "800",
   },
   favoriteIcon: {
     fontSize: 18,
-    color: colors.dark.warning,
   },
   cardBody: {
     marginVertical: layout.spacing.sm,
   },
   cardTitle: {
-    color: "#FFF",
     fontSize: 16,
     fontWeight: "800",
   },
   cardUser: {
-    color: colors.dark.textMuted,
     fontSize: 13,
     marginTop: 2,
   },
@@ -299,13 +286,12 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    borderTopColor: "rgba(255, 255, 255, 0.05)",
+    borderTopColor: "rgba(148, 163, 184, 0.15)",
     borderTopWidth: 1,
     paddingTop: 8,
     marginTop: 4,
   },
   categoryBadge: {
-    color: colors.dark.accent,
     fontSize: 11,
     fontWeight: "700",
     textTransform: "uppercase",
@@ -318,13 +304,11 @@ const styles = StyleSheet.create({
     paddingVertical: layout.spacing.xl,
   },
   emptyText: {
-    color: colors.dark.textMuted,
     fontSize: 14,
     fontWeight: "600",
     marginBottom: layout.spacing.md,
   },
   emptyAddBtn: {
-    backgroundColor: colors.dark.primary,
     paddingVertical: 12,
     paddingHorizontal: 20,
     borderRadius: layout.borderRadius.medium,

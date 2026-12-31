@@ -1,27 +1,41 @@
 import express from "express";
 import User from "../models/User.js";
 import SecurityLog from "../models/SecurityLog.js";
-import { authMiddleware } from "../middleware/auth.js";
+import { userMiddleware } from "../middleware/auth.js";
+import {
+  isEthAddress,
+  parsePagination,
+  getClientMeta,
+} from "../services/authService.js";
 
 const router = express.Router();
 
 // 1. GET PROFILE & METRICS
-router.get("/profile", authMiddleware, async (req, res) => {
+router.get("/profile", userMiddleware, async (req, res) => {
   try {
-    const user = await User.findById(req.user.id).select("-loginHash -pinHash");
+    const user = await User.findById(req.user.id).select(
+      "-passwordHash -loginHash -passwordResetTokenHash -passwordResetExpiresAt +pinHash"
+    );
     if (!user) return res.status(404).json({ message: "User not found" });
-    res.json(user);
+
+    const obj = typeof user.toObject === "function" ? user.toObject() : { ...user };
+    const hasPin = Boolean(obj.pinHash);
+    delete obj.pinHash;
+    return res.json({ ...obj, hasPin });
   } catch (err) {
     console.error(err);
-    res.status(500).json({ message: "Server error" });
+    return res.status(500).json({ message: "Server error" });
   }
 });
 
 // 2. CONNECT WALLET ADDRESS
-router.post("/wallet-connect", authMiddleware, async (req, res) => {
+// Note: binds a validated address format; production mainnet use should add SIWE signature verification.
+router.post("/wallet-connect", userMiddleware, async (req, res) => {
   try {
-    const { walletAddress } = req.body;
-    if (!walletAddress) return res.status(400).json({ message: "Wallet address is required" });
+    const { walletAddress } = req.body || {};
+    if (!isEthAddress(walletAddress)) {
+      return res.status(400).json({ message: "Valid Ethereum wallet address is required" });
+    }
 
     const user = await User.findById(req.user.id);
     if (!user) return res.status(404).json({ message: "User not found" });
@@ -35,27 +49,28 @@ router.post("/wallet-connect", authMiddleware, async (req, res) => {
       action: "WALLET_CONNECTED",
       status: "SUCCESS",
       details: `Wallet connected: ${walletAddress}`,
+      ...getClientMeta(req),
     });
 
-    res.json({ message: "Wallet linked successfully", walletAddress: user.walletAddress });
+    return res.json({ message: "Wallet linked successfully", walletAddress: user.walletAddress });
   } catch (err) {
     console.error(err);
-    res.status(500).json({ message: "Server error" });
+    return res.status(500).json({ message: "Server error" });
   }
 });
 
 // 3. UPDATE SECURITY SCORE
-router.post("/security-score", authMiddleware, async (req, res) => {
+router.post("/security-score", userMiddleware, async (req, res) => {
   try {
-    const { score } = req.body;
-    if (score === undefined || score < 0 || score > 100) {
-      return res.status(400).json({ message: "Score must be a number between 0 and 100" });
+    const { score } = req.body || {};
+    if (typeof score !== "number" || !Number.isFinite(score) || score < 0 || score > 100) {
+      return res.status(400).json({ message: "Score must be a finite number between 0 and 100" });
     }
 
     const user = await User.findById(req.user.id);
     if (!user) return res.status(404).json({ message: "User not found" });
 
-    user.securityScore = score;
+    user.securityScore = Math.round(score);
     await user.save();
 
     await SecurityLog.create({
@@ -63,26 +78,29 @@ router.post("/security-score", authMiddleware, async (req, res) => {
       email: user.email,
       action: "SECURITY_SCORE_UPDATE",
       status: "SUCCESS",
-      details: `Security score updated to ${score}%`,
+      details: `Security score updated to ${user.securityScore}%`,
+      ...getClientMeta(req),
     });
 
-    res.json({ message: "Security score updated", securityScore: user.securityScore });
+    return res.json({ message: "Security score updated", securityScore: user.securityScore });
   } catch (err) {
     console.error(err);
-    res.status(500).json({ message: "Server error" });
+    return res.status(500).json({ message: "Server error" });
   }
 });
 
 // 4. GET PERSONAL SECURITY LOGS
-router.get("/logs", authMiddleware, async (req, res) => {
+router.get("/logs", userMiddleware, async (req, res) => {
   try {
+    const { limit, skip } = parsePagination(req.query, 10, 50);
     const logs = await SecurityLog.find({ userId: req.user.id })
       .sort({ createdAt: -1 })
-      .limit(10);
-    res.json(logs);
+      .skip(skip)
+      .limit(limit);
+    return res.json(logs);
   } catch (err) {
     console.error(err);
-    res.status(500).json({ message: "Server error" });
+    return res.status(500).json({ message: "Server error" });
   }
 });
 

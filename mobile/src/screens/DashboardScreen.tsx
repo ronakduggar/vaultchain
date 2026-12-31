@@ -1,125 +1,105 @@
 import React from "react";
-import {
-  StyleSheet,
-  Text,
-  View,
-  TouchableOpacity,
-  ScrollView,
-  SafeAreaView,
-} from "react-native";
+import { StyleSheet, Text, View, TouchableOpacity, ScrollView, SafeAreaView } from "react-native";
 import { useSelector, useDispatch } from "react-redux";
 import { RootState } from "../redux/store";
-import { colors, layout, shadows } from "../theme/theme";
+import { getThemeColors, layout } from "../theme/theme";
 import { lockVault } from "../redux/authSlice";
+import { VaultItem } from "../redux/vaultSlice";
 
 interface DashboardScreenProps {
   onNavigate: (screenName: string) => void;
+  onSelectItem: (item: VaultItem) => void;
 }
 
-export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) => {
+export const DashboardScreen: React.FC<DashboardScreenProps> = ({
+  onNavigate,
+  onSelectItem,
+}) => {
   const dispatch = useDispatch();
   const user = useSelector((state: RootState) => state.auth.user);
   const items = useSelector((state: RootState) => state.vault.items);
+  const themeMode = useSelector((state: RootState) => state.theme.mode);
+  const theme = getThemeColors(themeMode);
 
-  // Derive counts
   const totalPasswords = items.length;
   const recentItems = [...items]
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, 3);
 
-  const securityScore = user?.securityScore || 100;
-  const storageUsedKb = (totalPasswords * 0.5).toFixed(2); // simulated storage used on IPFS
+  const securityScore = user?.securityScore ?? 100;
+  const totalBytes = items.reduce((sum, item) => sum + item.encryptedData.length, 0);
+  const storageUsedKb = (totalBytes / 1024).toFixed(2);
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
       <ScrollView contentContainerStyle={styles.scrollContent}>
-        {/* Top Header Card */}
         <View style={styles.header}>
           <View>
-            <Text style={styles.welcomeText}>Welcome back,</Text>
-            <Text style={styles.nameText}>{user?.name || "Vault Owner"}</Text>
+            <Text style={[styles.welcomeText, { color: theme.textMuted }]}>Welcome back,</Text>
+            <Text style={[styles.nameText, { color: theme.text }]}>{user?.name || "Vault Owner"}</Text>
           </View>
-          <TouchableOpacity style={styles.lockBtn} onPress={() => dispatch(lockVault())}>
+          <TouchableOpacity
+            style={[styles.lockBtn, { borderColor: theme.cardBorder }]}
+            onPress={() => dispatch(lockVault())}
+          >
             <Text style={{ fontSize: 18 }}>🔒</Text>
           </TouchableOpacity>
         </View>
 
-        {/* Circular Progress & Metrics Section */}
         <View style={styles.metricsRow}>
-          <View style={[styles.card, styles.scoreCard]}>
-            {/* High Fidelity Simulated SVG Circle */}
-            <View style={styles.circleContainer}>
+          <View style={[styles.card, styles.scoreCard, { backgroundColor: theme.cardBg, borderColor: theme.cardBorder }]}>
+            <View style={[styles.circleContainer, { borderColor: theme.primary }]}>
               <View style={styles.innerCircle}>
-                <Text style={styles.scoreNumber}>{securityScore}%</Text>
-                <Text style={styles.scoreSub}>Security</Text>
+                <Text style={[styles.scoreNumber, { color: theme.text }]}>{securityScore}%</Text>
+                <Text style={[styles.scoreSub, { color: theme.textMuted }]}>Security</Text>
               </View>
             </View>
-            <Text style={styles.scoreLabel}>Audit Status</Text>
+            <Text style={[styles.scoreLabel, { color: theme.text }]}>Audit Status</Text>
           </View>
 
           <View style={styles.metricStats}>
-            <View style={[styles.card, styles.miniMetric]}>
-              <Text style={styles.metricVal}>{totalPasswords}</Text>
-              <Text style={styles.metricLbl}>Vault Size</Text>
+            <View style={[styles.card, styles.miniMetric, { backgroundColor: theme.cardBg, borderColor: theme.cardBorder }]}>
+              <Text style={[styles.metricVal, { color: theme.text }]}>{totalPasswords}</Text>
+              <Text style={[styles.metricLbl, { color: theme.textMuted }]}>Vault Size</Text>
             </View>
-            <View style={[styles.card, styles.miniMetric]}>
-              <Text style={[styles.metricVal, { color: colors.dark.accent }]}>
-                {storageUsedKb} KB
-              </Text>
-              <Text style={styles.metricLbl}>IPFS Storage</Text>
+            <View style={[styles.card, styles.miniMetric, { backgroundColor: theme.cardBg, borderColor: theme.cardBorder }]}>
+              <Text style={[styles.metricVal, { color: theme.accent }]}>{storageUsedKb} KB</Text>
+              <Text style={[styles.metricLbl, { color: theme.textMuted }]}>Encrypted Size</Text>
             </View>
           </View>
         </View>
 
-        {/* Quick Operations Actions */}
-        <Text style={styles.sectionHeader}>Vault Quick Actions</Text>
+        <Text style={[styles.sectionHeader, { color: theme.text }]}>Vault Quick Actions</Text>
         <View style={styles.actionGrid}>
-          <TouchableOpacity
-            style={[styles.card, styles.actionCard]}
-            onPress={() => onNavigate("AddPassword")}
-          >
-            <Text style={styles.actionIcon}>➕</Text>
-            <Text style={styles.actionText}>Add Record</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.card, styles.actionCard]}
-            onPress={() => onNavigate("Generator")}
-          >
-            <Text style={styles.actionIcon}>⚡</Text>
-            <Text style={styles.actionText}>Generator</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.card, styles.actionCard]}
-            onPress={() => onNavigate("SecurityCenter")}
-          >
-            <Text style={styles.actionIcon}>🛡️</Text>
-            <Text style={styles.actionText}>Security Audit</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.card, styles.actionCard]}
-            onPress={() => onNavigate("BlockchainLogs")}
-          >
-            <Text style={styles.actionIcon}>⛓️</Text>
-            <Text style={styles.actionText}>Block Registry</Text>
-          </TouchableOpacity>
+          {[
+            { screen: "AddPassword", icon: "➕", label: "Add Record" },
+            { screen: "Generator", icon: "⚡", label: "Generator" },
+            { screen: "SecurityCenter", icon: "🛡️", label: "Security Audit" },
+            { screen: "BlockchainLogs", icon: "⛓️", label: "Block Registry" },
+          ].map((act) => (
+            <TouchableOpacity
+              key={act.screen}
+              style={[styles.card, styles.actionCard, { backgroundColor: theme.cardBg, borderColor: theme.cardBorder }]}
+              onPress={() => onNavigate(act.screen)}
+            >
+              <Text style={styles.actionIcon}>{act.icon}</Text>
+              <Text style={[styles.actionText, { color: theme.text }]}>{act.label}</Text>
+            </TouchableOpacity>
+          ))}
         </View>
 
-        {/* Recently Added List */}
         <View style={styles.recentHeaderContainer}>
-          <Text style={styles.sectionHeader}>Recently Updated</Text>
+          <Text style={[styles.sectionHeader, { color: theme.text }]}>Recently Updated</Text>
           <TouchableOpacity onPress={() => onNavigate("Vault")}>
-            <Text style={styles.viewAllText}>View All</Text>
+            <Text style={[styles.viewAllText, { color: theme.accent }]}>View All</Text>
           </TouchableOpacity>
         </View>
 
         {recentItems.length === 0 ? (
-          <View style={[styles.card, styles.emptyCard]}>
-            <Text style={styles.emptyText}>Vault is currently empty.</Text>
+          <View style={[styles.card, styles.emptyCard, { backgroundColor: theme.cardBg, borderColor: theme.cardBorder }]}>
+            <Text style={[styles.emptyText, { color: theme.textMuted }]}>Vault is currently empty.</Text>
             <TouchableOpacity
-              style={styles.emptyAddBtn}
+              style={[styles.emptyAddBtn, { backgroundColor: theme.primary }]}
               onPress={() => onNavigate("AddPassword")}
             >
               <Text style={styles.emptyAddBtnText}>Add Your First Password</Text>
@@ -129,21 +109,21 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
           recentItems.map((item) => (
             <TouchableOpacity
               key={item.id}
-              style={[styles.card, styles.recentCard]}
-              onPress={() => onNavigate("Vault")}
+              style={[styles.card, styles.recentCard, { backgroundColor: theme.cardBg, borderColor: theme.cardBorder }]}
+              onPress={() => onSelectItem(item)}
             >
               <View style={styles.recentItemLeft}>
                 <View style={styles.logoPlaceholder}>
-                  <Text style={styles.logoLetter}>
+                  <Text style={[styles.logoLetter, { color: theme.text }]}>
                     {item.websiteName ? item.websiteName.charAt(0).toUpperCase() : "🔑"}
                   </Text>
                 </View>
                 <View>
-                  <Text style={styles.recentTitle}>{item.websiteName}</Text>
-                  <Text style={styles.recentUser}>{item.username}</Text>
+                  <Text style={[styles.recentTitle, { color: theme.text }]}>{item.websiteName}</Text>
+                  <Text style={[styles.recentUser, { color: theme.textMuted }]}>{item.username}</Text>
                 </View>
               </View>
-              <Text style={styles.recentCategory}>{item.category}</Text>
+              <Text style={[styles.recentCategory, { color: theme.accent }]}>{item.category}</Text>
             </TouchableOpacity>
           ))
         )}
@@ -155,10 +135,10 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: colors.dark.background,
   },
   scrollContent: {
     padding: layout.spacing.lg,
+    paddingBottom: 96,
   },
   header: {
     flexDirection: "row",
@@ -167,21 +147,18 @@ const styles = StyleSheet.create({
     marginBottom: layout.spacing.lg,
   },
   welcomeText: {
-    color: colors.dark.textMuted,
     fontSize: 14,
     fontWeight: "600",
   },
   nameText: {
-    color: "#FFF",
     fontSize: 24,
     fontWeight: "800",
     marginTop: 2,
   },
   lockBtn: {
-    backgroundColor: "rgba(255, 255, 255, 0.08)",
+    backgroundColor: "rgba(148, 163, 184, 0.14)",
     padding: 12,
     borderRadius: layout.borderRadius.medium,
-    borderColor: colors.dark.cardBorder,
     borderWidth: 1,
   },
   metricsRow: {
@@ -190,8 +167,6 @@ const styles = StyleSheet.create({
     marginBottom: layout.spacing.lg,
   },
   card: {
-    backgroundColor: colors.dark.cardBg,
-    borderColor: colors.dark.cardBorder,
     borderWidth: 1,
     borderRadius: layout.borderRadius.large,
     padding: layout.spacing.md,
@@ -206,7 +181,6 @@ const styles = StyleSheet.create({
     height: 110,
     borderRadius: 55,
     borderWidth: 8,
-    borderColor: colors.dark.primary,
     alignItems: "center",
     justifyContent: "center",
     marginVertical: layout.spacing.xs,
@@ -215,18 +189,15 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   scoreNumber: {
-    color: "#FFF",
     fontSize: 24,
     fontWeight: "800",
   },
   scoreSub: {
-    color: colors.dark.textMuted,
     fontSize: 10,
     fontWeight: "700",
     textTransform: "uppercase",
   },
   scoreLabel: {
-    color: "#FFF",
     fontSize: 13,
     fontWeight: "700",
     marginTop: 8,
@@ -242,18 +213,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: layout.spacing.md,
   },
   metricVal: {
-    color: "#FFF",
     fontSize: 20,
     fontWeight: "800",
   },
   metricLbl: {
-    color: colors.dark.textMuted,
     fontSize: 12,
     fontWeight: "600",
     marginTop: 2,
   },
   sectionHeader: {
-    color: "#FFF",
     fontSize: 18,
     fontWeight: "800",
     marginTop: layout.spacing.md,
@@ -266,7 +234,7 @@ const styles = StyleSheet.create({
     marginBottom: layout.spacing.lg,
   },
   actionCard: {
-    width: "48%", // Grid layout spacer
+    width: "48%",
     paddingVertical: layout.spacing.lg,
     alignItems: "center",
     justifyContent: "center",
@@ -276,7 +244,6 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   actionText: {
-    color: "#FFF",
     fontSize: 13,
     fontWeight: "700",
   },
@@ -288,7 +255,6 @@ const styles = StyleSheet.create({
     marginBottom: layout.spacing.xs,
   },
   viewAllText: {
-    color: colors.dark.accent,
     fontSize: 14,
     fontWeight: "700",
   },
@@ -297,13 +263,11 @@ const styles = StyleSheet.create({
     paddingVertical: layout.spacing.xl,
   },
   emptyText: {
-    color: colors.dark.textMuted,
     fontSize: 14,
     fontWeight: "600",
     marginBottom: layout.spacing.md,
   },
   emptyAddBtn: {
-    backgroundColor: colors.dark.primary,
     paddingVertical: 12,
     paddingHorizontal: 20,
     borderRadius: layout.borderRadius.medium,
@@ -329,27 +293,23 @@ const styles = StyleSheet.create({
     width: 42,
     height: 42,
     borderRadius: layout.borderRadius.medium,
-    backgroundColor: "rgba(255, 255, 255, 0.05)",
+    backgroundColor: "rgba(148, 163, 184, 0.14)",
     alignItems: "center",
     justifyContent: "center",
   },
   logoLetter: {
-    color: "#FFF",
     fontSize: 18,
     fontWeight: "800",
   },
   recentTitle: {
-    color: "#FFF",
     fontSize: 15,
     fontWeight: "700",
   },
   recentUser: {
-    color: colors.dark.textMuted,
     fontSize: 12,
     marginTop: 2,
   },
   recentCategory: {
-    color: colors.dark.accent,
     fontSize: 11,
     fontWeight: "700",
     backgroundColor: "rgba(0, 229, 255, 0.08)",

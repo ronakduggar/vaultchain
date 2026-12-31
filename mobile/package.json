@@ -6,7 +6,8 @@
     "android": "node scripts/expo-start.cjs start --android",
     "ios": "node scripts/expo-start.cjs start --ios",
     "web": "node scripts/expo-start.cjs start --web",
-    "test": "npx tsx --test src/utils/encryption.test.ts"
+    "test": "node --test src/utils/encryption.test.ts",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@expo/metro-runtime": "~3.1.3",

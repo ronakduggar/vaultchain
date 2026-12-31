@@ -1,0 +1,548 @@
+import { describe, it, before, after, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import { mock } from "node:test";
+
+// Deliberately set JWT_SECRET AFTER checking dynamic lookup behavior in first test
+process.env.JWT_SECRET = "";
+
+import User from "../src/models/User.js";
+import Admin from "../src/models/Admin.js";
+import SecurityLog from "../src/models/SecurityLog.js";
+import Transaction from "../src/models/Transaction.js";
+import {
+  normalizeEmail,
+  compareTokenHash,
+  issueToken,
+  hashPassword,
+} from "../src/services/authService.js";
+import { revokeToken, isTokenRevoked } from "../src/config/redis.js";
+
+const TEST_SECRET = "test-jwt-secret-that-is-definitely-long-enough-123456";
+const VALID_LOGIN_HASH = crypto.createHash("sha256").update("derived-key").digest("hex");
+const VALID_SALT = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
+
+describe("Backend schemas and helpers", () => {
+  it("normalizeEmail handles non-string values safely", () => {
+    assert.equal(normalizeEmail("  User@Example.COM "), "user@example.com");
+    assert.equal(normalizeEmail({ $ne: "" }), "");
+    assert.equal(normalizeEmail(null), "");
+    assert.equal(normalizeEmail(undefined), "");
+    assert.equal(normalizeEmail(123), "");
+  });
+
+  it("SecurityLog schema allows ADMIN_TOGGLE_USER_STATUS action", () => {
+    const doc = new SecurityLog({
+      email: "a@b.com",
+      action: "ADMIN_TOGGLE_USER_STATUS",
+      status: "SUCCESS",
+      details: "toggled",
+    });
+    const err = doc.validateSync();
+    assert.equal(err, undefined);
+  });
+
+  it("User schema hides pinHash by default and has tokenVersion", () => {
+    assert.equal(User.schema.path("pinHash").options.select, false);
+    assert.equal(User.schema.path("loginHash").options.select, false);
+    assert.equal(User.schema.path("passwordHash").options.select, false);
+    const u = new User({ name: "Alice", email: "alice@example.com" });
+    assert.equal(u.tokenVersion, 0);
+  });
+
+  it("Admin schema has tokenVersion defaulting to 0", () => {
+    const a = new Admin({ name: "Root", email: "root@example.com", passwordHash: "hash" });
+    assert.equal(a.tokenVersion, 0);
+  });
+
+  it("issueToken reads JWT_SECRET dynamically even when set after import", () => {
+    process.env.JWT_SECRET = TEST_SECRET;
+    const token = issueToken(
+      { _id: "507f1f77bcf86cd799439011", email: "a@b.com", name: "Alice", tokenVersion: 2 },
+      "user"
+    );
+    assert.equal(typeof token, "string");
+    const payload = JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString("utf8"));
+    assert.equal(payload.tv, 2);
+    assert.equal(typeof payload.jti, "string");
+  });
+
+  it("compareTokenHash handles invalid input safely", () => {
+    assert.equal(compareTokenHash(null, "abc"), false);
+    assert.equal(compareTokenHash({ bad: true }, "abc"), false);
+    assert.equal(compareTokenHash("raw", "not-hex"), false);
+  });
+
+  it("in-memory token revocation expires entries past exp", async () => {
+    const pastExp = Math.floor(Date.now() / 1000) - 5;
+    await revokeToken("expired-jti-test", pastExp);
+    assert.equal(await isTokenRevoked("expired-jti-test"), false);
+
+    const futureExp = Math.floor(Date.now() / 1000) + 60;
+    await revokeToken("active-jti-test", futureExp);
+    assert.equal(await isTokenRevoked("active-jti-test"), true);
+  });
+});
+
+describe("Backend HTTP API security & bugfixes", () => {
+  let server;
+  let baseUrl;
+
+  before(async () => {
+    process.env.JWT_SECRET = TEST_SECRET;
+    process.env.CORS_ORIGIN = "http://localhost:5001";
+    process.env.NODE_ENV = "test";
+    delete process.env.ALLOW_DEV_RESET_TOKEN;
+    delete process.env.ADMIN_BOOTSTRAP_SECRET;
+    const mod = await import("../src/server.js");
+    assert.equal(typeof mod.createApp, "function", "server.js should export createApp()");
+    const { app } = mod.createApp();
+    server = app.listen(0);
+    await new Promise((resolve) => server.once("listening", resolve));
+    const { port } = server.address();
+    baseUrl = `http://127.0.0.1:${port}`;
+  });
+
+  after(() => {
+    server?.close();
+  });
+
+  afterEach(() => {
+    mock.restoreAll();
+    delete process.env.ADMIN_BOOTSTRAP_SECRET;
+    delete process.env.ALLOW_DEV_RESET_TOKEN;
+    process.env.NODE_ENV = "test";
+  });
+
+  const makeSelectQuery = (value) => ({
+    select() {
+      return this;
+    },
+    sort() {
+      return this;
+    },
+    skip() {
+      return this;
+    },
+    limit() {
+      return this;
+    },
+    lean() {
+      return Promise.resolve(value);
+    },
+    then(resolve, reject) {
+      return Promise.resolve(value).then(resolve, reject);
+    },
+  });
+
+  const reqJson = async (path, options = {}) => {
+    const res = await fetch(`${baseUrl}${path}`, {
+      ...options,
+      headers: {
+        "Content-Type": "application/json",
+        ...(options.headers || {}),
+      },
+    });
+    const text = await res.text();
+    let body = null;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = text;
+    }
+    return { status: res.status, headers: res.headers, body };
+  };
+
+  it("sets security headers and rejects disallowed CORS origins", async () => {
+    const res = await fetch(`${baseUrl}/health`, {
+      headers: { Origin: "https://evil.example" },
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(res.headers.get("x-frame-options"), "DENY");
+    assert.equal(res.headers.get("x-powered-by"), null);
+    assert.equal(res.headers.get("access-control-allow-origin"), null);
+  });
+
+  it("returns 400 JSON for malformed JSON body", async () => {
+    const res = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{bad json",
+    });
+    assert.equal(res.status, 400);
+    const body = await res.json();
+    assert.equal(typeof body.message, "string");
+  });
+
+  it("blocks unauthenticated admin registration when bootstrap secret is absent or admins exist", async () => {
+    mock.method(Admin, "countDocuments", async () => 0);
+    mock.method(Admin, "findOne", async () => null);
+
+    const r1 = await reqJson("/api/auth/admin/register", {
+      method: "POST",
+      body: JSON.stringify({ name: "Evil", email: "evil@example.com", password: "Password123!" }),
+    });
+    assert.equal(r1.status, 403);
+
+    process.env.ADMIN_BOOTSTRAP_SECRET = "bootstrap-secret-xyz";
+    mock.method(Admin, "create", async (doc) => ({
+      _id: "507f1f77bcf86cd799439012",
+      ...doc,
+      isActive: true,
+      tokenVersion: 0,
+    }));
+    mock.method(SecurityLog, "create", async () => ({}));
+
+    const r2 = await reqJson("/api/auth/admin/register", {
+      method: "POST",
+      headers: { "X-Admin-Bootstrap-Secret": "bootstrap-secret-xyz" },
+      body: JSON.stringify({ name: "First", email: "first@example.com", password: "Password123!" }),
+    });
+    assert.equal(r2.status, 201);
+
+    mock.method(Admin, "countDocuments", async () => 1);
+    const r3 = await reqJson("/api/auth/admin/register", {
+      method: "POST",
+      headers: { "X-Admin-Bootstrap-Secret": "bootstrap-secret-xyz" },
+      body: JSON.stringify({ name: "Second", email: "second@example.com", password: "Password123!" }),
+    });
+    assert.equal(r3.status, 401);
+  });
+
+  it("does not store plaintext loginHash on ZK registration and rejects malformed input", async () => {
+    let createdDoc = null;
+    mock.method(User, "findOne", async () => null);
+    mock.method(User, "create", async (doc) => {
+      createdDoc = doc;
+      return {
+        _id: "507f1f77bcf86cd799439011",
+        ...doc,
+        walletAddress: "",
+        isBiometricEnabled: false,
+        securityScore: 100,
+        tokenVersion: 0,
+      };
+    });
+    mock.method(SecurityLog, "create", async () => ({}));
+
+    const badShort = await reqJson("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify({ name: "A", email: "a@example.com", loginHash: "short", salt: VALID_SALT }),
+    });
+    assert.equal(badShort.status, 400);
+
+    const bothFields = await reqJson("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify({
+        name: "A",
+        email: "a@example.com",
+        password: "Password123!",
+        loginHash: VALID_LOGIN_HASH,
+        salt: VALID_SALT,
+      }),
+    });
+    assert.equal(bothFields.status, 400);
+
+    const ok = await reqJson("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify({
+        name: "Alice",
+        email: "alice@example.com",
+        loginHash: VALID_LOGIN_HASH,
+        salt: VALID_SALT,
+      }),
+    });
+    assert.equal(ok.status, 201);
+    assert.equal(createdDoc.loginHash, "");
+    assert.notEqual(createdDoc.passwordHash, VALID_LOGIN_HASH);
+    assert.equal(createdDoc.passwordHash.startsWith("$2"), true);
+  });
+
+  it("prevents user enumeration on GET /api/auth/salt", async () => {
+    mock.method(User, "findOne", () => makeSelectQuery(null));
+    const r1 = await reqJson("/api/auth/salt?email=nobody@example.com");
+    const r2 = await reqJson("/api/auth/salt?email=nobody@example.com");
+    assert.equal(r1.status, 200);
+    assert.equal(typeof r1.body.salt, "string");
+    assert.equal(r1.body.salt.length, 32);
+    assert.equal(r1.body.salt, r2.body.salt);
+  });
+
+  it("migrates legacy plaintext loginHash to bcrypt on login and hashes PINs", async () => {
+    const legacyUser = {
+      _id: "507f1f77bcf86cd799439011",
+      name: "Legacy",
+      email: "legacy@example.com",
+      passwordHash: "",
+      loginHash: VALID_LOGIN_HASH,
+      pinHash: "",
+      salt: VALID_SALT,
+      isActive: true,
+      tokenVersion: 0,
+      save: async () => {},
+    };
+    mock.method(User, "findOne", () => makeSelectQuery(legacyUser));
+    mock.method(SecurityLog, "create", async () => ({}));
+
+    const loginRes = await reqJson("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email: "legacy@example.com", loginHash: VALID_LOGIN_HASH }),
+    });
+    assert.equal(loginRes.status, 200);
+    assert.equal(legacyUser.loginHash, "");
+    assert.equal(legacyUser.passwordHash.startsWith("$2"), true);
+
+    mock.method(User, "findById", () => makeSelectQuery(legacyUser));
+    const pinDigest = crypto.createHash("sha256").update("1234:" + VALID_SALT).digest("hex");
+    const pinSetupRes = await reqJson("/api/auth/pin-setup", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${loginRes.body.token}` },
+      body: JSON.stringify({ pinHash: pinDigest }),
+    });
+    assert.equal(pinSetupRes.status, 200);
+    assert.notEqual(legacyUser.pinHash, pinDigest);
+    assert.equal(legacyUser.pinHash.startsWith("$2"), true);
+
+    const pinOk = await reqJson("/api/auth/pin-verify", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${loginRes.body.token}` },
+      body: JSON.stringify({ pinHash: pinDigest }),
+    });
+    assert.equal(pinOk.status, 200);
+    assert.equal(pinOk.body.valid, true);
+  });
+
+  it("maps duplicate email and txHash E11000 errors to HTTP 409", async () => {
+    const dupErr = Object.assign(new Error("duplicate key"), { code: 11000 });
+    mock.method(User, "findOne", async () => null);
+    mock.method(User, "create", async () => {
+      throw dupErr;
+    });
+
+    const dupReg = await reqJson("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify({
+        name: "Alice",
+        email: "dup@example.com",
+        loginHash: VALID_LOGIN_HASH,
+        salt: VALID_SALT,
+      }),
+    });
+    assert.equal(dupReg.status, 409);
+
+    const userId = "507f1f77bcf86cd799439011";
+    const userToken = issueToken({ _id: userId, email: "u@e.com", name: "U", tokenVersion: 0 }, "user");
+    mock.method(User, "findById", () => makeSelectQuery({ _id: userId, isActive: true, tokenVersion: 0 }));
+    mock.method(Transaction.prototype, "save", async () => {
+      throw dupErr;
+    });
+
+    const dupTx = await reqJson("/api/transactions/log", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${userToken}` },
+      body: JSON.stringify({
+        txHash: "0x" + "c".repeat(64),
+        ipfsHash: "QmValidCid1234567890",
+        actionType: "STORE",
+        gasUsed: 42000,
+        blockNumber: 10,
+      }),
+    });
+    assert.equal(dupTx.status, 409);
+  });
+
+  it("never leaks resetToken in forgot-password response when NODE_ENV is not development", async () => {
+    const account = {
+      _id: "507f1f77bcf86cd799439011",
+      email: "alice@example.com",
+      save: async () => {},
+    };
+    mock.method(User, "findOne", () => makeSelectQuery(account));
+    mock.method(SecurityLog, "create", async () => ({}));
+
+    const res = await reqJson("/api/auth/forgot-password", {
+      method: "POST",
+      body: JSON.stringify({ email: "alice@example.com" }),
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.resetToken, undefined);
+  });
+
+  it("reset-password clears loginHash and increments tokenVersion", async () => {
+    const rawToken = "f".repeat(64);
+    const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
+    const account = {
+      _id: "507f1f77bcf86cd799439011",
+      email: "alice@example.com",
+      passwordHash: "old",
+      loginHash: "legacy-plain",
+      salt: VALID_SALT,
+      tokenVersion: 0,
+      passwordResetTokenHash: tokenHash,
+      passwordResetExpiresAt: new Date(Date.now() + 60_000),
+      save: async () => {},
+    };
+    mock.method(User, "findOne", () => makeSelectQuery(account));
+    mock.method(SecurityLog, "create", async () => ({}));
+
+    const newLoginHash = crypto.createHash("sha256").update("new-key").digest("hex");
+    const res = await reqJson("/api/auth/reset-password", {
+      method: "POST",
+      body: JSON.stringify({
+        email: "alice@example.com",
+        token: rawToken,
+        loginHash: newLoginHash,
+        salt: "b1b2c3d4e5f60718293a4b5c6d7e8f90",
+      }),
+    });
+    assert.equal(res.status, 200);
+    assert.equal(account.loginHash, "");
+    assert.equal(account.tokenVersion, 1);
+    assert.equal(account.salt, "b1b2c3d4e5f60718293a4b5c6d7e8f90");
+    assert.equal(account.passwordResetTokenHash, null);
+  });
+
+  it("rejects deactivated users and stale tokenVersion JWTs, and enforces role separation", async () => {
+    const userId = "507f1f77bcf86cd799439011";
+    const adminId = "507f1f77bcf86cd799439012";
+    const userToken = issueToken({ _id: userId, email: "u@e.com", name: "U", tokenVersion: 0 }, "user");
+    const adminToken = issueToken({ _id: adminId, email: "a@e.com", name: "A", tokenVersion: 0 }, "admin");
+
+    mock.method(User, "findById", () => makeSelectQuery({ _id: userId, isActive: false, tokenVersion: 0 }));
+    const inactiveRes = await reqJson("/api/users/profile", {
+      headers: { Authorization: `Bearer ${userToken}` },
+    });
+    assert.equal(inactiveRes.status, 401);
+
+    mock.method(User, "findById", () => makeSelectQuery({ _id: userId, isActive: true, tokenVersion: 1 }));
+    const staleRes = await reqJson("/api/users/profile", {
+      headers: { Authorization: `Bearer ${userToken}` },
+    });
+    assert.equal(staleRes.status, 401);
+
+    mock.method(Admin, "findById", () => makeSelectQuery({ _id: adminId, isActive: true, tokenVersion: 0 }));
+    const adminOnUserRoute = await reqJson("/api/users/profile", {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(adminOnUserRoute.status, 403);
+  });
+
+  it("validates ObjectId and preserves 0 securityScore in admin routes", async () => {
+    const adminId = "507f1f77bcf86cd799439012";
+    const adminToken = issueToken({ _id: adminId, email: "a@e.com", name: "A", tokenVersion: 0 }, "admin");
+    mock.method(Admin, "findById", () => makeSelectQuery({ _id: adminId, isActive: true, tokenVersion: 0 }));
+
+    const badId = await reqJson("/api/admin/toggle-status/not-an-object-id", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(badId.status, 400);
+
+    const target = {
+      _id: "507f1f77bcf86cd799439011",
+      email: "u@e.com",
+      isActive: true,
+      save: async () => {},
+    };
+    mock.method(User, "findById", async () => target);
+    mock.method(SecurityLog, "create", async (data) => {
+      const err = new SecurityLog(data).validateSync();
+      if (err) throw err;
+      return data;
+    });
+    const toggleRes = await reqJson("/api/admin/toggle-status/507f1f77bcf86cd799439011", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(toggleRes.status, 200);
+    assert.equal(toggleRes.body.isActive, false);
+
+    mock.method(User, "countDocuments", async () => 1);
+    mock.method(User, "find", () => makeSelectQuery([{ securityScore: 0, storageUsedBytes: 1024 }]));
+    mock.method(Transaction, "countDocuments", async () => 3);
+    mock.method(Transaction, "aggregate", async () => [
+      { _id: "STORE", count: 2 },
+      { _id: "DELETE", count: 1 },
+    ]);
+    const statsRes = await reqJson("/api/admin/stats", {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(statsRes.status, 200);
+    assert.equal(statsRes.body.avgSecurityScore, 0);
+    assert.deepEqual(statsRes.body.txBreakdown, { STORE: 2, UPDATE: 0, DELETE: 1 });
+  });
+
+  it("validates walletAddress, securityScore, and transaction fields", async () => {
+    const userId = "507f1f77bcf86cd799439011";
+    const userToken = issueToken({ _id: userId, email: "u@e.com", name: "U", tokenVersion: 0 }, "user");
+    const userObj = { _id: userId, email: "u@e.com", isActive: true, tokenVersion: 0, save: async () => {} };
+    mock.method(User, "findById", () => makeSelectQuery(userObj));
+    mock.method(SecurityLog, "create", async () => ({}));
+
+    const badWallet = await reqJson("/api/users/wallet-connect", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${userToken}` },
+      body: JSON.stringify({ walletAddress: "<img src=x onerror=alert(1)>" }),
+    });
+    assert.equal(badWallet.status, 400);
+
+    const nullScore = await reqJson("/api/users/security-score", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${userToken}` },
+      body: JSON.stringify({ score: null }),
+    });
+    assert.equal(nullScore.status, 400);
+
+    const strScore = await reqJson("/api/users/security-score", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${userToken}` },
+      body: JSON.stringify({ score: "50" }),
+    });
+    assert.equal(strScore.status, 400);
+
+    const zeroScore = await reqJson("/api/users/security-score", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${userToken}` },
+      body: JSON.stringify({ score: 0 }),
+    });
+    assert.equal(zeroScore.status, 200);
+    assert.equal(zeroScore.body.securityScore, 0);
+
+    const badTx = await reqJson("/api/transactions/log", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${userToken}` },
+      body: JSON.stringify({
+        txHash: "0x" + "a".repeat(64),
+        ipfsHash: "<script>alert(1)</script>",
+        actionType: "STORE",
+        gasUsed: 100,
+        blockNumber: 0,
+      }),
+    });
+    assert.equal(badTx.status, 400);
+
+    let updatedDelta = null;
+    mock.method(Transaction.prototype, "save", async function save() {
+      return this;
+    });
+    mock.method(User, "updateOne", async (_filter, update) => {
+      updatedDelta = update;
+      return { modifiedCount: 1 };
+    });
+
+    const delTx = await reqJson("/api/transactions/log", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${userToken}` },
+      body: JSON.stringify({
+        txHash: "0x" + "b".repeat(64),
+        ipfsHash: "QmValidCid1234567890",
+        actionType: "DELETE",
+        gasUsed: 14000,
+        blockNumber: 0,
+      }),
+    });
+    assert.equal(delTx.status, 201);
+    assert.ok(JSON.stringify(updatedDelta).includes("-512"));
+  });
+});
