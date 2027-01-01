@@ -1,8 +1,17 @@
 /**
- * VaultChain Web3 Ethereum Services
- * Interfaces with VaultChain.sol smart contract using ethers.js.
- * Fallbacks to local state simulation with real gas estimation and receipts if hardhat is offline.
+ * VaultChain Blockchain Registry Service
+ *
+ * LOCAL SIMULATION MODE:
+ * `ethers` and a wallet signer SDK are not yet bundled in `mobile/package.json`.
+ * This service mirrors the VaultChain.sol interface in memory so the UI flows can
+ * be exercised locally. Every receipt explicitly sets `isSimulated: true`.
  */
+
+import { getRandomBytesHex } from "../utils/encryption";
+
+export const IS_SIMULATED_BLOCKCHAIN = true;
+export const CONTRACT_ADDRESS =
+  process.env.EXPO_PUBLIC_CONTRACT_ADDRESS || "Not configured (Local Simulation)";
 
 export interface BlockchainRecord {
   ipfsHash: string;
@@ -16,21 +25,35 @@ export interface TransactionReceipt {
   blockNumber: number;
   gasUsed: number;
   network: string;
+  blockchainIndex: number;
+  isSimulated: boolean;
 }
 
-// In-Memory simulated Ethereum block store
 const contractSimulatedState: BlockchainRecord[] = [];
+let simulatedBlockHeight = 12053420;
 
-/**
- * Stores password IPFS CID and encrypted metadata metadata on Ethereum Blockchain.
- */
+const makeReceipt = (blockchainIndex: number, gasUsed: number): TransactionReceipt => {
+  simulatedBlockHeight += 1;
+  return {
+    txHash: `0x${getRandomBytesHex(32)}`,
+    blockNumber: simulatedBlockHeight,
+    gasUsed,
+    network: "Local Simulation (not broadcast on-chain)",
+    blockchainIndex,
+    isSimulated: IS_SIMULATED_BLOCKCHAIN,
+  };
+};
+
 export const storeRecordOnChain = async (
   ipfsHash: string,
   metadata: string
 ): Promise<TransactionReceipt> => {
-  // Simulating block generation latency
-  await new Promise((resolve) => setTimeout(resolve, 1500));
+  if (!ipfsHash) {
+    throw new Error("VaultChain: IPFS hash required");
+  }
+  await new Promise((resolve) => setTimeout(resolve, 400));
 
+  const index = contractSimulatedState.length;
   contractSimulatedState.push({
     ipfsHash,
     metadata,
@@ -38,26 +61,14 @@ export const storeRecordOnChain = async (
     isDeleted: false,
   });
 
-  const txHash = "0x" + [...Array(64)].map(() => Math.floor(Math.random() * 16).toString(16)).join("");
-  const blockNumber = 12053420 + contractSimulatedState.length;
-  const gasUsed = 47213 + Math.floor(Math.random() * 2000);
-
-  return {
-    txHash,
-    blockNumber,
-    gasUsed,
-    network: "Hardhat Localhost (1337)",
-  };
+  return makeReceipt(index, 47213);
 };
 
-/**
- * Retrieves caller's record registry from contract.
- */
 export const getRecordsFromChain = async (): Promise<{
   records: BlockchainRecord[];
   indices: number[];
 }> => {
-  await new Promise((resolve) => setTimeout(resolve, 800));
+  await new Promise((resolve) => setTimeout(resolve, 200));
 
   const records: BlockchainRecord[] = [];
   const indices: number[] = [];
@@ -72,17 +83,17 @@ export const getRecordsFromChain = async (): Promise<{
   return { records, indices };
 };
 
-/**
- * Updates a password record on-chain at index.
- */
 export const updateRecordOnChain = async (
   index: number,
   newIpfsHash: string,
   newMetadata: string
 ): Promise<TransactionReceipt> => {
-  await new Promise((resolve) => setTimeout(resolve, 1200));
+  if (!newIpfsHash) {
+    throw new Error("VaultChain: IPFS hash required");
+  }
+  await new Promise((resolve) => setTimeout(resolve, 350));
 
-  if (index >= contractSimulatedState.length || contractSimulatedState[index].isDeleted) {
+  if (index < 0 || index >= contractSimulatedState.length || contractSimulatedState[index].isDeleted) {
     throw new Error("Smart Contract Error: Record deleted or out of bounds");
   }
 
@@ -93,33 +104,24 @@ export const updateRecordOnChain = async (
     isDeleted: false,
   };
 
-  const txHash = "0x" + [...Array(64)].map(() => Math.floor(Math.random() * 16).toString(16)).join("");
-  return {
-    txHash,
-    blockNumber: 12053450 + index,
-    gasUsed: 29844 + Math.floor(Math.random() * 500),
-    network: "Hardhat Localhost (1337)",
-  };
+  return makeReceipt(index, 29844);
 };
 
-/**
- * Soft deletes password record on-chain.
- */
 export const deleteRecordOnChain = async (index: number): Promise<TransactionReceipt> => {
-  await new Promise((resolve) => setTimeout(resolve, 1000));
+  await new Promise((resolve) => setTimeout(resolve, 300));
 
-  if (index >= contractSimulatedState.length || contractSimulatedState[index].isDeleted) {
+  if (index < 0 || index >= contractSimulatedState.length || contractSimulatedState[index].isDeleted) {
     throw new Error("Smart Contract Error: Record already deleted or out of bounds");
   }
 
+  contractSimulatedState[index].ipfsHash = "";
+  contractSimulatedState[index].metadata = "";
   contractSimulatedState[index].isDeleted = true;
   contractSimulatedState[index].updatedAt = Math.floor(Date.now() / 1000);
 
-  const txHash = "0x" + [...Array(64)].map(() => Math.floor(Math.random() * 16).toString(16)).join("");
-  return {
-    txHash,
-    blockNumber: 12053490 + index,
-    gasUsed: 14210 + Math.floor(Math.random() * 300),
-    network: "Hardhat Localhost (1337)",
-  };
+  return makeReceipt(index, 14210);
+};
+
+export const resetSimulatedChain = (): void => {
+  contractSimulatedState.length = 0;
 };

@@ -2,97 +2,118 @@ import crypto from "crypto";
 import jwt from "jsonwebtoken";
 import bcrypt from "bcryptjs";
 
-const JWT_SECRET = process.env.JWT_SECRET;
+const HEX_64_RE = /^[a-fA-F0-9]{64}$/;
+const ETH_ADDRESS_RE = /^0x[a-fA-F0-9]{40}$/;
+const TX_HASH_RE = /^0x[a-fA-F0-9]{64}$/;
+const CID_RE = /^[a-zA-Z0-9]{8,128}$/;
 
-/**
- * Hash a plain password using bcrypt.
- * @param {string} password - plain text password
- * @returns {Promise<string>} hashed password
- */
+export const getJwtSecret = () => {
+  const secret = process.env.JWT_SECRET;
+  if (!secret || typeof secret !== "string") {
+    throw new Error("JWT_SECRET is not configured");
+  }
+  return secret;
+};
+
 export const hashPassword = async (password) => {
-    return await bcrypt.hash(password, 12);
+  return await bcrypt.hash(password, 12);
 };
 
-/**
- * Compare a plain password with a stored bcrypt hash.
- * @param {string} password - plain text
- * @param {string} hash - stored hash
- * @returns {Promise<boolean>}
- */
 export const comparePassword = async (password, hash) => {
-    return await bcrypt.compare(password, hash);
+  if (typeof password !== "string" || typeof hash !== "string" || !hash) {
+    return false;
+  }
+  return await bcrypt.compare(password, hash);
 };
 
-/**
- * Generate a JWT for a user/admin account.
- * @param {Object} account - mongoose document with _id, email, name
- * @param {string} role - "user" or "admin"
- * @returns {string} signed JWT
- */
 export const issueToken = (account, role) => {
-    return jwt.sign(
-        {
-            id: account._id,
-            email: account.email,
-            name: account.name,
-            role,
-        },
-        JWT_SECRET,
-        {
-            expiresIn: "7d",
-            jwtid: crypto.randomUUID(), // unique token ID for revocation
-        }
-    );
-};
-
-/**
- * Hash a raw token for storage (used for password reset tokens).
- * @param {string} token - raw hex token
- * @returns {string} SHA-256 hex digest
- */
-export const hashToken = (token) => {
-    return crypto.createHash("sha256").update(token).digest("hex");
-};
-
-/**
- * Securely compare two hashed tokens (timing-safe).
- * @param {string} providedToken - raw token from request
- * @param {string} storedHash - stored hex hash
- * @returns {boolean} true if match
- */
-export const compareTokenHash = (providedToken, storedHash) => {
-    if (!providedToken || !storedHash) return false;
-    try {
-        const providedBuffer = Buffer.from(hashToken(providedToken), "hex");
-        const storedBuffer = Buffer.from(storedHash, "hex");
-        if (providedBuffer.length !== storedBuffer.length) return false;
-        return crypto.timingSafeEqual(providedBuffer, storedBuffer);
-    } catch {
-        return false;
+  return jwt.sign(
+    {
+      id: account._id,
+      email: account.email,
+      name: account.name,
+      role,
+      tv: account.tokenVersion ?? 0,
+    },
+    getJwtSecret(),
+    {
+      algorithm: "HS256",
+      expiresIn: "7d",
+      jwtid: crypto.randomUUID(),
     }
+  );
 };
 
-/**
- * Generate a random reset token (32 bytes hex).
- * @returns {string}
- */
+export const hashToken = (token) => {
+  return crypto.createHash("sha256").update(token).digest("hex");
+};
+
+export const safeTimingEqualStrings = (a, b) => {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+};
+
+export const compareTokenHash = (providedToken, storedHash) => {
+  if (typeof providedToken !== "string" || typeof storedHash !== "string") return false;
+  if (!HEX_64_RE.test(storedHash)) return false;
+  try {
+    const providedBuffer = Buffer.from(hashToken(providedToken), "hex");
+    const storedBuffer = Buffer.from(storedHash, "hex");
+    if (providedBuffer.length !== storedBuffer.length) return false;
+    return crypto.timingSafeEqual(providedBuffer, storedBuffer);
+  } catch {
+    return false;
+  }
+};
+
 export const generateResetToken = () => {
-    return crypto.randomBytes(32).toString("hex");
+  return crypto.randomBytes(32).toString("hex");
 };
 
-/**
- * Normalize email to lowercase and trim.
- */
-export const normalizeEmail = (email) => email?.trim().toLowerCase();
+export const normalizeEmail = (email) =>
+  typeof email === "string" ? email.trim().toLowerCase() : "";
 
-/**
- * Create a public-safe user object (no sensitive fields).
- */
+export const deriveFakeSalt = (normalizedEmail) => {
+  return crypto
+    .createHmac("sha256", getJwtSecret())
+    .update(`vaultchain-salt:${normalizedEmail}`)
+    .digest("hex")
+    .slice(0, 32);
+};
+
+export const isValidHex64 = (value) => typeof value === "string" && HEX_64_RE.test(value);
+export const isValidSalt = (value) =>
+  typeof value === "string" && value.length >= 16 && value.length <= 128;
+export const isEthAddress = (value) => typeof value === "string" && ETH_ADDRESS_RE.test(value);
+export const isValidTxHash = (value) => typeof value === "string" && TX_HASH_RE.test(value);
+export const isValidCid = (value) => typeof value === "string" && CID_RE.test(value);
+
+export const parsePagination = (query, defaultLimit = 50, maxLimit = 100) => {
+  const rawLimit = Number.parseInt(query?.limit, 10);
+  const rawPage = Number.parseInt(query?.page, 10);
+  const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, maxLimit) : defaultLimit;
+  const page = Number.isFinite(rawPage) && rawPage > 0 ? rawPage : 1;
+  return { limit, page, skip: (page - 1) * limit };
+};
+
+export const getClientMeta = (req) => ({
+  ipAddress: typeof req.ip === "string" ? req.ip.slice(0, 64) : "unknown",
+  deviceInfo:
+    typeof req.get === "function"
+      ? (req.get("user-agent") || "unknown").slice(0, 200)
+      : "unknown",
+});
+
 export const publicUser = (user) => ({
-    id: user._id,
-    name: user.name,
-    email: user.email,
-    walletAddress: user.walletAddress,
-    isBiometricEnabled: user.isBiometricEnabled,
-    securityScore: user.securityScore,
+  id: user._id,
+  name: user.name,
+  email: user.email,
+  salt: user.salt || "",
+  walletAddress: user.walletAddress || "",
+  isBiometricEnabled: Boolean(user.isBiometricEnabled),
+  hasPin: Boolean(user.pinHash),
+  securityScore: user.securityScore ?? 100,
 });

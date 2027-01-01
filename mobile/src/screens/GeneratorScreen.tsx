@@ -7,16 +7,25 @@ import {
   ScrollView,
   SafeAreaView,
   Alert,
-  Clipboard,
   Switch,
 } from "react-native";
-import { colors, layout } from "../theme/theme";
+import { useSelector } from "react-redux";
+import { RootState } from "../redux/store";
+import { getThemeColors, layout } from "../theme/theme";
+import {
+  calculatePasswordEntropy,
+  generateSecurePassword,
+} from "../utils/encryption";
+import { copyToClipboard } from "../utils/clipboard";
 
 interface GeneratorScreenProps {
   onBack: () => void;
 }
 
 export const GeneratorScreen: React.FC<GeneratorScreenProps> = ({ onBack }) => {
+  const themeMode = useSelector((state: RootState) => state.theme.mode);
+  const theme = getThemeColors(themeMode);
+
   const [length, setLength] = useState(16);
   const [useUpper, setUseUpper] = useState(true);
   const [useLower, setUseLower] = useState(true);
@@ -24,77 +33,57 @@ export const GeneratorScreen: React.FC<GeneratorScreenProps> = ({ onBack }) => {
   const [useSymbols, setUseSymbols] = useState(true);
   const [generatedPassword, setGeneratedPassword] = useState("");
 
-  const calculateEntropy = () => {
-    let poolSize = 0;
-    if (useUpper) poolSize += 26;
-    if (useLower) poolSize += 26;
-    if (useNumbers) poolSize += 10;
-    if (useSymbols) poolSize += 32;
+  const options = { useUpper, useLower, useNumbers, useSymbols };
+  const entropy = calculatePasswordEntropy(length, options);
 
-    if (poolSize === 0) return 0;
-
-    // Entropy formula: bits = length * log2(poolSize)
-    const bits = length * (Math.log(poolSize) / Math.log(2));
-    return Math.round(bits);
-  };
-
-  const getEntropyStrength = (entropy: number) => {
-    if (entropy === 0) return { label: "N/A", color: colors.dark.textMuted };
-    if (entropy < 50) return { label: "Weak (Easy crack)", color: colors.dark.danger };
-    if (entropy < 80) return { label: "Moderate (Decent)", color: colors.dark.warning };
-    return { label: "Excellent (Military Grade)", color: colors.dark.success };
+  const getEntropyStrength = (bits: number) => {
+    if (bits === 0) return { label: "N/A", color: theme.textMuted };
+    if (bits < 50) return { label: "Weak", color: theme.danger };
+    if (bits < 80) return { label: "Moderate", color: theme.warning };
+    return { label: "Strong", color: theme.success };
   };
 
   const handleGenerate = () => {
-    let charset = "";
-    if (useUpper) charset += "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    if (useLower) charset += "abcdefghijklmnopqrstuvwxyz";
-    if (useNumbers) charset += "0123456789";
-    if (useSymbols) charset += "!@#$%^&*()_+~`|}{[]:;?><,./-=";
-
-    if (!charset) {
-      Alert.alert("Error", "Please select at least one character type.");
-      return;
+    try {
+      const password = generateSecurePassword(length, options);
+      setGeneratedPassword(password);
+    } catch (err: any) {
+      Alert.alert("Generator Error", err.message);
     }
-
-    let password = "";
-    for (let i = 0; i < length; i++) {
-      const idx = Math.floor(Math.random() * charset.length);
-      password += charset.charAt(idx);
-    }
-
-    setGeneratedPassword(password);
   };
 
-  const handleCopy = () => {
+  const handleCopy = async () => {
     if (!generatedPassword) return;
-    Clipboard.setString(generatedPassword);
-    Alert.alert("Copied", "Generated password copied to clipboard.");
+    try {
+      await copyToClipboard(generatedPassword, 30000);
+      Alert.alert("Copied", "Generated password copied. Clipboard will auto-clear in 30 seconds.");
+    } catch (err: any) {
+      Alert.alert("Copy Failed", err.message);
+    }
   };
 
-  const entropy = calculateEntropy();
   const strength = getEntropyStrength(entropy);
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
       <ScrollView contentContainerStyle={styles.scrollContent}>
         <View style={styles.header}>
           <TouchableOpacity onPress={onBack}>
-            <Text style={styles.backBtn}>◀ Back</Text>
+            <Text style={[styles.backBtn, { color: theme.textMuted }]}>◀ Back</Text>
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>Entropy Generator</Text>
+          <Text style={[styles.headerTitle, { color: theme.text }]}>Entropy Generator</Text>
           <View style={{ width: 50 }} />
         </View>
 
-        <View style={styles.card}>
-          <Text style={styles.entropyHeader}>Cryptographic Entropy</Text>
-          <View style={styles.resultBox}>
-            <Text style={styles.resultText} selectable numberOfLines={2}>
+        <View style={[styles.card, { backgroundColor: theme.cardBg, borderColor: theme.cardBorder }]}>
+          <Text style={[styles.entropyHeader, { color: theme.text }]}>CSPRNG Password Generator</Text>
+          <View style={[styles.resultBox, { backgroundColor: theme.inputBg, borderColor: theme.cardBorder }]}>
+            <Text style={[styles.resultText, { color: theme.text }]} selectable numberOfLines={2}>
               {generatedPassword || "Click Generate below"}
             </Text>
             {generatedPassword.length > 0 && (
               <TouchableOpacity onPress={handleCopy}>
-                <Text style={styles.copyTextLink}>Copy</Text>
+                <Text style={[styles.copyTextLink, { color: theme.accent }]}>Copy</Text>
               </TouchableOpacity>
             )}
           </View>
@@ -102,75 +91,54 @@ export const GeneratorScreen: React.FC<GeneratorScreenProps> = ({ onBack }) => {
           {generatedPassword.length > 0 && (
             <View style={styles.meterContainer}>
               <View style={styles.meterLine}>
-                <Text style={styles.meterLabel}>Entropy Bits:</Text>
-                <Text style={styles.meterVal}>{entropy} bits</Text>
+                <Text style={[styles.meterLabel, { color: theme.textMuted }]}>Entropy Bits:</Text>
+                <Text style={[styles.meterVal, { color: theme.text }]}>{entropy} bits</Text>
               </View>
               <View style={styles.meterLine}>
-                <Text style={styles.meterLabel}>Strength Profile:</Text>
+                <Text style={[styles.meterLabel, { color: theme.textMuted }]}>Strength Profile:</Text>
                 <Text style={[styles.meterVal, { color: strength.color }]}>{strength.label}</Text>
               </View>
             </View>
           )}
 
-          {/* Configuration Options */}
-          <Text style={styles.optionsTitle}>Parameters</Text>
-          
+          <Text style={[styles.optionsTitle, { color: theme.accent }]}>Parameters</Text>
+
           <View style={styles.optionRow}>
-            <Text style={styles.optionLabel}>Length: {length} Characters</Text>
+            <Text style={[styles.optionLabel, { color: theme.text }]}>Length: {length} Characters</Text>
             <View style={styles.lengthControls}>
               <TouchableOpacity
                 style={styles.lenBtn}
                 onPress={() => setLength(Math.max(8, length - 2))}
               >
-                <Text style={styles.lenBtnText}>-</Text>
+                <Text style={[styles.lenBtnText, { color: theme.text }]}>-</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.lenBtn}
                 onPress={() => setLength(Math.min(64, length + 2))}
               >
-                <Text style={styles.lenBtnText}>+</Text>
+                <Text style={[styles.lenBtnText, { color: theme.text }]}>+</Text>
               </TouchableOpacity>
             </View>
           </View>
 
-          <View style={styles.optionRow}>
-            <Text style={styles.optionLabel}>Include Uppercase Letters (A-Z)</Text>
-            <Switch
-              value={useUpper}
-              onValueChange={setUseUpper}
-              trackColor={{ false: "#1E293B", true: colors.dark.primary }}
-            />
-          </View>
+          {[
+            { label: "Include Uppercase Letters (A-Z)", val: useUpper, set: setUseUpper },
+            { label: "Include Lowercase Letters (a-z)", val: useLower, set: setUseLower },
+            { label: "Include Numeric Characters (0-9)", val: useNumbers, set: setUseNumbers },
+            { label: "Include Special Symbols (!@#)", val: useSymbols, set: setUseSymbols },
+          ].map((opt) => (
+            <View key={opt.label} style={styles.optionRow}>
+              <Text style={[styles.optionLabel, { color: theme.text }]}>{opt.label}</Text>
+              <Switch
+                value={opt.val}
+                onValueChange={opt.set}
+                trackColor={{ false: "#475569", true: theme.primary }}
+              />
+            </View>
+          ))}
 
-          <View style={styles.optionRow}>
-            <Text style={styles.optionLabel}>Include Lowercase Letters (a-z)</Text>
-            <Switch
-              value={useLower}
-              onValueChange={setUseLower}
-              trackColor={{ false: "#1E293B", true: colors.dark.primary }}
-            />
-          </View>
-
-          <View style={styles.optionRow}>
-            <Text style={styles.optionLabel}>Include Numeric Characters (0-9)</Text>
-            <Switch
-              value={useNumbers}
-              onValueChange={setUseNumbers}
-              trackColor={{ false: "#1E293B", true: colors.dark.primary }}
-            />
-          </View>
-
-          <View style={styles.optionRow}>
-            <Text style={styles.optionLabel}>Include Special Symbols (!@#)</Text>
-            <Switch
-              value={useSymbols}
-              onValueChange={setUseSymbols}
-              trackColor={{ false: "#1E293B", true: colors.dark.primary }}
-            />
-          </View>
-
-          <TouchableOpacity style={styles.btn} onPress={handleGenerate}>
-            <Text style={styles.btnText}>Calculate & Generate</Text>
+          <TouchableOpacity style={[styles.btn, { backgroundColor: theme.primary }]} onPress={handleGenerate}>
+            <Text style={styles.btnText}>Generate Secure Password</Text>
           </TouchableOpacity>
         </View>
       </ScrollView>
@@ -179,38 +147,22 @@ export const GeneratorScreen: React.FC<GeneratorScreenProps> = ({ onBack }) => {
 };
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: colors.dark.background,
-  },
-  scrollContent: {
-    padding: layout.spacing.lg,
-  },
+  container: { flex: 1 },
+  scrollContent: { padding: layout.spacing.lg },
   header: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
     marginBottom: layout.spacing.lg,
   },
-  backBtn: {
-    color: colors.dark.textMuted,
-    fontSize: 16,
-    fontWeight: "700",
-  },
-  headerTitle: {
-    color: "#FFF",
-    fontSize: 18,
-    fontWeight: "800",
-  },
+  backBtn: { fontSize: 16, fontWeight: "700" },
+  headerTitle: { fontSize: 18, fontWeight: "800" },
   card: {
-    backgroundColor: colors.dark.cardBg,
-    borderColor: colors.dark.cardBorder,
     borderWidth: 1,
     borderRadius: layout.borderRadius.large,
     padding: layout.spacing.lg,
   },
   entropyHeader: {
-    color: "#FFF",
     fontSize: 14,
     fontWeight: "700",
     textTransform: "uppercase",
@@ -218,8 +170,6 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   resultBox: {
-    backgroundColor: "rgba(15, 23, 42, 0.6)",
-    borderColor: colors.dark.cardBorder,
     borderWidth: 1,
     borderRadius: layout.borderRadius.medium,
     padding: layout.spacing.md,
@@ -228,41 +178,18 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     minHeight: 64,
   },
-  resultText: {
-    color: "#FFF",
-    fontSize: 16,
-    fontFamily: "System",
-    fontWeight: "700",
-    flex: 1,
-    marginRight: 10,
-  },
-  copyTextLink: {
-    color: colors.dark.accent,
-    fontSize: 15,
-    fontWeight: "800",
-  },
+  resultText: { fontSize: 16, fontWeight: "700", flex: 1, marginRight: 10 },
+  copyTextLink: { fontSize: 15, fontWeight: "800" },
   meterContainer: {
     marginTop: layout.spacing.md,
-    backgroundColor: "rgba(255, 255, 255, 0.02)",
+    backgroundColor: "rgba(148, 163, 184, 0.08)",
     borderRadius: layout.borderRadius.medium - 4,
     padding: layout.spacing.md,
   },
-  meterLine: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    paddingVertical: 4,
-  },
-  meterLabel: {
-    color: colors.dark.textMuted,
-    fontSize: 13,
-  },
-  meterVal: {
-    color: "#FFF",
-    fontSize: 13,
-    fontWeight: "700",
-  },
+  meterLine: { flexDirection: "row", justifyContent: "space-between", paddingVertical: 4 },
+  meterLabel: { fontSize: 13 },
+  meterVal: { fontSize: 13, fontWeight: "700" },
   optionsTitle: {
-    color: colors.dark.accent,
     fontSize: 12,
     fontWeight: "700",
     textTransform: "uppercase",
@@ -274,41 +201,25 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     alignItems: "center",
     paddingVertical: 12,
-    borderBottomColor: "rgba(255, 255, 255, 0.03)",
+    borderBottomColor: "rgba(148, 163, 184, 0.12)",
     borderBottomWidth: 1,
   },
-  optionLabel: {
-    color: "#FFF",
-    fontSize: 14,
-    fontWeight: "600",
-  },
-  lengthControls: {
-    flexDirection: "row",
-    gap: 8,
-  },
+  optionLabel: { fontSize: 14, fontWeight: "600", flex: 1, marginRight: 8 },
+  lengthControls: { flexDirection: "row", gap: 8 },
   lenBtn: {
-    backgroundColor: "rgba(255, 255, 255, 0.08)",
+    backgroundColor: "rgba(148, 163, 184, 0.18)",
     width: 36,
     height: 36,
     borderRadius: 18,
     alignItems: "center",
     justifyContent: "center",
   },
-  lenBtnText: {
-    color: "#FFF",
-    fontSize: 18,
-    fontWeight: "700",
-  },
+  lenBtnText: { fontSize: 18, fontWeight: "700" },
   btn: {
-    backgroundColor: colors.dark.primary,
     padding: 16,
     borderRadius: layout.borderRadius.medium,
     alignItems: "center",
     marginTop: layout.spacing.lg,
   },
-  btnText: {
-    color: "#FFF",
-    fontSize: 16,
-    fontWeight: "700",
-  },
+  btnText: { color: "#FFF", fontSize: 16, fontWeight: "700" },
 });

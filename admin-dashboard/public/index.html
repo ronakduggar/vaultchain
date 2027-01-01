@@ -5,16 +5,12 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>VaultChain Admin Console</title>
-  <!-- Google Fonts & Icon links -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link
     href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap"
     rel="stylesheet">
-  <!-- Lucide Icons CDN -->
-  <script src="https://unpkg.com/lucide@latest"></script>
-  <!-- Socket.io client -->
-  <script src="https://cdn.socket.io/4.7.4/socket.io.min.js"></script>
+  <script src="/config.js"></script>
 
   <style>
     :root {
@@ -35,7 +31,7 @@
       box-sizing: border-box;
       margin: 0;
       padding: 0;
-      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     }
 
     body {
@@ -60,12 +56,7 @@
       position: sticky;
       top: 0;
       z-index: 100;
-    }
-
-    .logo-icon i {
-      color: #FFF;
-      width: 24px;
-      height: 24px;
+      gap: 1rem;
     }
 
     .logo-container {
@@ -82,6 +73,7 @@
       align-items: center;
       justify-content: center;
       box-shadow: 0 4px 15px rgba(91, 95, 239, 0.3);
+      color: #FFF;
     }
 
     .logo-text {
@@ -90,27 +82,46 @@
       font-weight: 700;
       background: linear-gradient(to right, #FFF, var(--accent));
       -webkit-background-clip: text;
+      background-clip: text;
       -webkit-text-fill-color: transparent;
       letter-spacing: 0.5px;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
     }
 
     .server-status {
       display: flex;
       align-items: center;
       gap: 0.5rem;
-      background: rgba(34, 197, 94, 0.1);
-      border: 1px solid rgba(34, 197, 94, 0.2);
+      background: rgba(148, 163, 184, 0.12);
+      border: 1px solid rgba(148, 163, 184, 0.25);
       padding: 0.5rem 1rem;
       border-radius: 20px;
       font-size: 0.85rem;
-      color: var(--success);
+      color: var(--text-muted);
       font-weight: 600;
+    }
+
+    .server-status.connected {
+      background: rgba(34, 197, 94, 0.1);
+      border-color: rgba(34, 197, 94, 0.25);
+      color: var(--success);
+    }
+
+    .server-status.error {
+      background: rgba(239, 68, 68, 0.1);
+      border-color: rgba(239, 68, 68, 0.25);
+      color: var(--danger);
     }
 
     .status-dot {
       width: 8px;
       height: 8px;
-      background-color: var(--success);
+      background-color: currentColor;
       border-radius: 50%;
       animation: pulse 1.5s infinite;
     }
@@ -141,6 +152,19 @@
       gap: 2rem;
     }
 
+    .hidden {
+      display: none !important;
+    }
+
+    .error-banner {
+      background: rgba(239, 68, 68, 0.12);
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      color: #FCA5A5;
+      padding: 0.85rem 1.25rem;
+      border-radius: 14px;
+      font-size: 0.9rem;
+    }
+
     .grid-stats {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
@@ -158,13 +182,23 @@
       transition: transform 0.3s ease, border-color 0.3s ease;
     }
 
+    .table-card {
+      overflow-x: auto;
+    }
+
     .center-text {
       text-align: center;
       color: var(--text-muted);
     }
 
+    .empty-logs {
+      text-align: center;
+      padding: 2rem;
+      color: var(--text-muted);
+    }
+
     .card:hover {
-      transform: translateY(-5px);
+      transform: translateY(-3px);
       border-color: rgba(255, 255, 255, 0.15);
     }
 
@@ -177,6 +211,11 @@
       font-weight: 500;
       margin-bottom: 1rem;
     }
+
+    .icon-primary { color: var(--primary); }
+    .icon-success { color: var(--success); }
+    .icon-secondary { color: var(--secondary); }
+    .icon-accent { color: var(--accent); }
 
     .stat-value {
       font-size: 2.25rem;
@@ -191,13 +230,16 @@
       font-weight: 500;
     }
 
+    .stat-footer.success { color: var(--success); }
+    .stat-footer.secondary { color: var(--secondary); }
+
     .grid-sections {
       display: grid;
       grid-template-columns: 2fr 1fr;
       gap: 2rem;
     }
 
-    @media(max-width: 1024px) {
+    @media (max-width: 1024px) {
       .grid-sections {
         grid-template-columns: 1fr;
       }
@@ -238,6 +280,14 @@
       background: rgba(255, 255, 255, 0.01);
     }
 
+    .cell-name { font-weight: 600; }
+    .cell-muted { color: var(--text-muted); }
+    .wallet-mono { font-family: monospace; color: var(--accent); }
+    .score-cell { font-weight: 700; }
+    .score-high { color: var(--success); }
+    .score-mid { color: var(--warning); }
+    .score-low { color: var(--danger); }
+
     .badge {
       padding: 0.35rem 0.75rem;
       border-radius: 12px;
@@ -256,11 +306,6 @@
       color: var(--danger);
     }
 
-    .badge-primary {
-      background: rgba(91, 95, 239, 0.1);
-      color: var(--primary);
-    }
-
     .btn {
       padding: 0.5rem 1rem;
       border-radius: 12px;
@@ -269,6 +314,14 @@
       cursor: pointer;
       font-size: 0.8rem;
       transition: all 0.2s ease;
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, var(--primary), var(--secondary));
+      color: #FFF;
+      padding: 0.85rem 1.25rem;
+      font-size: 0.95rem;
+      width: 100%;
     }
 
     .btn-action {
@@ -280,6 +333,11 @@
     .btn-action:hover {
       background: rgba(255, 255, 255, 0.12);
       border-color: rgba(255, 255, 255, 0.2);
+    }
+
+    .btn-action:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
     }
 
     .logs-container {
@@ -305,8 +363,10 @@
     .log-meta {
       display: flex;
       justify-content: space-between;
+      align-items: center;
       color: var(--text-muted);
       font-size: 0.75rem;
+      gap: 0.5rem;
     }
 
     .log-action {
@@ -314,7 +374,139 @@
       color: var(--accent);
     }
 
-    /* Scrollbar override */
+    .log-details {
+      color: var(--text-muted);
+      word-break: break-word;
+    }
+
+    .chart-section {
+      margin-top: 1.5rem;
+    }
+
+    .chart-title {
+      font-size: 0.9rem;
+      color: var(--text-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    .chart-container {
+      margin-top: 1.5rem;
+      height: 120px;
+      display: flex;
+      align-items: flex-end;
+      gap: 12px;
+    }
+
+    .chart-col {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      height: 100%;
+    }
+
+    .chart-bar {
+      width: 100%;
+      min-height: 4px;
+      background: linear-gradient(to top, var(--primary), var(--secondary));
+      border-radius: 6px 6px 0 0;
+      transition: height 0.5s ease;
+      position: relative;
+    }
+
+    .chart-bar.accent {
+      background: linear-gradient(to top, var(--secondary), var(--accent));
+    }
+
+    .chart-bar.danger {
+      background: linear-gradient(to top, #b91c1c, var(--danger));
+    }
+
+    .chart-bar::after {
+      content: attr(data-val);
+      position: absolute;
+      top: -20px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 0.75rem;
+      color: var(--text-muted);
+    }
+
+    .chart-label {
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      text-align: center;
+      margin-top: 6px;
+    }
+
+    /* Login overlay */
+    .login-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.92);
+      -webkit-backdrop-filter: blur(12px);
+      backdrop-filter: blur(12px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 500;
+      padding: 1.5rem;
+    }
+
+    .login-card {
+      width: 100%;
+      max-width: 420px;
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+    }
+
+    .login-title {
+      font-family: 'Outfit', sans-serif;
+      font-size: 1.6rem;
+      font-weight: 700;
+      text-align: center;
+    }
+
+    .login-subtitle {
+      font-size: 0.85rem;
+      color: var(--text-muted);
+      text-align: center;
+      margin-bottom: 0.5rem;
+    }
+
+    .form-field {
+      display: flex;
+      flex-direction: column;
+      gap: 0.4rem;
+    }
+
+    .form-field label {
+      font-size: 0.8rem;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+
+    .form-field input {
+      background: rgba(15, 23, 42, 0.8);
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 0.8rem 1rem;
+      color: var(--text);
+      font-size: 0.95rem;
+    }
+
+    .form-field input:focus {
+      outline: 2px solid var(--primary);
+      outline-offset: 1px;
+    }
+
+    .login-error {
+      color: #FCA5A5;
+      font-size: 0.85rem;
+      text-align: center;
+    }
+
     ::-webkit-scrollbar {
       width: 6px;
     }
@@ -331,39 +523,6 @@
     ::-webkit-scrollbar-thumb:hover {
       background: rgba(255, 255, 255, 0.2);
     }
-
-    .chart-container {
-      margin-top: 1.5rem;
-      height: 120px;
-      display: flex;
-      align-items: flex-end;
-      gap: 8px;
-    }
-
-    .chart-bar {
-      flex: 1;
-      background: linear-gradient(to top, var(--primary), var(--secondary));
-      border-radius: 6px 6px 0 0;
-      transition: height 0.5s ease;
-      position: relative;
-    }
-
-    .chart-bar::after {
-      content: attr(data-val);
-      position: absolute;
-      top: -20px;
-      left: 50%;
-      transform: translateX(-50%);
-      font-size: 0.7rem;
-      color: var(--text-muted);
-    }
-
-    .chart-label {
-      font-size: 0.75rem;
-      color: var(--text-muted);
-      text-align: center;
-      margin-top: 4px;
-    }
   </style>
 </head>
 
@@ -371,62 +530,103 @@
 
   <header>
     <div class="logo-container">
-      <div class="logo-icon">
-        <i data-lucide="shield-check"></i>
+      <div class="logo-icon" aria-hidden="true">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+          <path d="m9 12 2 2 4-4"/>
+        </svg>
       </div>
       <div class="logo-text">VaultChain Admin</div>
     </div>
-    <div class="server-status">
-      <div class="status-dot"></div>
-      <span id="api-status-label">Core API Connected</span>
+    <div class="header-actions">
+      <div class="server-status" id="api-status-badge">
+        <div class="status-dot"></div>
+        <span id="api-status-label">Authentication Required</span>
+      </div>
+      <button class="btn btn-action hidden" id="logout-btn" type="button">Sign Out</button>
     </div>
   </header>
 
+  <div class="login-overlay" id="login-overlay">
+    <form class="card login-card" id="login-form" autocomplete="on">
+      <h1 class="login-title">Admin Sign In</h1>
+      <p class="login-subtitle">Authenticate with an administrator account to access VaultChain telemetry.</p>
+      <div class="form-field">
+        <label for="login-email">Email</label>
+        <input id="login-email" type="email" required autocomplete="username" placeholder="admin@vaultchain.local">
+      </div>
+      <div class="form-field">
+        <label for="login-password">Password</label>
+        <input id="login-password" type="password" required autocomplete="current-password" placeholder="Enter password">
+      </div>
+      <p class="login-error hidden" id="login-error"></p>
+      <button class="btn btn-primary" id="login-submit" type="submit">Sign In</button>
+    </form>
+  </div>
+
   <main>
+    <div class="error-banner hidden" id="dashboard-error" role="alert"></div>
+
     <!-- Stats Cards -->
     <div class="grid-stats">
       <div class="card">
         <div class="stat-header">
-          <span>Total Registered Vaults</span>
-          <i data-lucide="users" style="color: var(--primary)"></i>
+          <span>Active Registered Vaults</span>
+          <svg class="icon-primary" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>
+            <circle cx="9" cy="7" r="4"/>
+            <path d="M22 21v-2a4 4 0 0 0-3-3.87"/>
+            <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+          </svg>
         </div>
         <div class="stat-value" id="stat-total-users">0</div>
-        <div class="stat-footer">On-chain partitioned users</div>
+        <div class="stat-footer">Active on-chain partitioned users</div>
       </div>
 
       <div class="card">
         <div class="stat-header">
           <span>Avg Security Audit Score</span>
-          <i data-lucide="award" style="color: var(--success)"></i>
+          <svg class="icon-success" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="12" cy="8" r="6"/>
+            <path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/>
+          </svg>
         </div>
-        <div class="stat-value" id="stat-avg-score">0%</div>
-        <div class="stat-footer" style="color: var(--success)">Enterprise Standard</div>
+        <div class="stat-value" id="stat-avg-score">100%</div>
+        <div class="stat-footer success">Enterprise Standard</div>
       </div>
 
       <div class="card">
         <div class="stat-header">
           <span>Decentralized Transacts</span>
-          <i data-lucide="database" style="color: var(--secondary)"></i>
+          <svg class="icon-secondary" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <ellipse cx="12" cy="5" rx="9" ry="3"/>
+            <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/>
+            <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>
+          </svg>
         </div>
         <div class="stat-value" id="stat-total-tx">0</div>
-        <div class="stat-footer" style="color: var(--secondary)">Write ops verified on contract</div>
+        <div class="stat-footer secondary">Logged contract write ops</div>
       </div>
 
       <div class="card">
         <div class="stat-header">
           <span>IPFS Encrypted Storage</span>
-          <i data-lucide="server" style="color: var(--accent)"></i>
+          <svg class="icon-accent" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <rect width="20" height="8" x="2" y="2" rx="2" ry="2"/>
+            <rect width="20" height="8" x="2" y="14" rx="2" ry="2"/>
+            <line x1="6" x2="6.01" y1="6" y2="6"/>
+            <line x1="6" x2="6.01" y1="18" y2="18"/>
+          </svg>
         </div>
-        <div class="stat-value" id="stat-total-storage">0 KB</div>
-        <div class="stat-footer" style="color: var(--accent)">Decentralized CIDs</div>
+        <div class="stat-value" id="stat-total-storage">0.00 KB</div>
+        <div class="stat-footer">Estimated encrypted payload footprint</div>
       </div>
     </div>
 
     <!-- Main Content Area -->
     <div class="grid-sections">
-      <!-- Users Table Section -->
-      <div class="card" style="overflow-x: auto;">
-        <h2><i data-lucide="shield"></i> Active User Registries</h2>
+      <div class="card table-card">
+        <h2>Active User Registries</h2>
         <table>
           <thead>
             <tr>
@@ -441,34 +641,31 @@
           </thead>
           <tbody id="users-table-body">
             <tr>
-              <td colspan="7" class="center-text">Loading registry data...</td>
+              <td colspan="7" class="center-text">Sign in to load registry data.</td>
             </tr>
           </tbody>
         </table>
       </div>
 
-      <!-- Realtime Audit Stream -->
       <div class="card">
-        <h2><i data-lucide="activity"></i> Security Audit Logs</h2>
+        <h2>Security Audit Logs</h2>
         <div class="logs-container" id="logs-container">
-          <div style="text-align: center; padding: 2rem; color: var(--text-muted);">Awaiting telemetry feed...</div>
+          <div class="empty-logs">Awaiting authentication...</div>
         </div>
 
-        <div style="margin-top: 1.5rem;">
-          <h3 style="font-size: 0.9rem; color: var(--text-muted); margin-bottom: 0.5rem;">On-chain transaction scale
-          </h3>
+        <div class="chart-section">
+          <h3 class="chart-title">On-chain transaction breakdown</h3>
           <div class="chart-container" id="chart-container">
-            <!-- Simulated chart bars -->
-            <div style="flex:1; display:flex; flex-direction:column; justify-content:flex-end; height:100%;">
-              <div class="chart-bar" style="height: 40%;" data-val="12"></div>
+            <div class="chart-col">
+              <div class="chart-bar" id="bar-store" data-val="0"></div>
               <div class="chart-label">Store</div>
             </div>
-            <div style="flex:1; display:flex; flex-direction:column; justify-content:flex-end; height:100%;">
-              <div class="chart-bar" style="height: 75%;" data-val="28" style="background: var(--accent);"></div>
+            <div class="chart-col">
+              <div class="chart-bar accent" id="bar-update" data-val="0"></div>
               <div class="chart-label">Update</div>
             </div>
-            <div style="flex:1; display:flex; flex-direction:column; justify-content:flex-end; height:100%;">
-              <div class="chart-bar" style="height: 15%;" data-val="4"></div>
+            <div class="chart-col">
+              <div class="chart-bar danger" id="bar-delete" data-val="0"></div>
               <div class="chart-label">Delete</div>
             </div>
           </div>
@@ -478,144 +675,365 @@
   </main>
 
   <script>
-    const API_URL = "http://localhost:5002/api";
+    const BACKEND_URL = (window.__VAULTCHAIN_CONFIG__ && window.__VAULTCHAIN_CONFIG__.backendUrl) || "http://localhost:5000";
+    const API_URL = `${BACKEND_URL}/api`;
+    const TOKEN_KEY = "vaultchain_admin_token";
 
-    // Initialize Lucide Icons
-    lucide.createIcons();
+    let socket = null;
 
-    // Fetch Stats
+    const el = (id) => document.getElementById(id);
+
+    function getToken() {
+      return sessionStorage.getItem(TOKEN_KEY);
+    }
+
+    function setToken(token) {
+      if (token) {
+        sessionStorage.setItem(TOKEN_KEY, token);
+      } else {
+        sessionStorage.removeItem(TOKEN_KEY);
+      }
+    }
+
+    function setStatus(state, text) {
+      const badge = el("api-status-badge");
+      badge.className = `server-status ${state}`;
+      el("api-status-label").textContent = text;
+    }
+
+    function showError(message) {
+      const banner = el("dashboard-error");
+      if (!message) {
+        banner.textContent = "";
+        banner.classList.add("hidden");
+        return;
+      }
+      banner.textContent = message;
+      banner.classList.remove("hidden");
+    }
+
+    function showLogin(message = "") {
+      el("login-overlay").classList.remove("hidden");
+      el("logout-btn").classList.add("hidden");
+      const errEl = el("login-error");
+      if (message) {
+        errEl.textContent = message;
+        errEl.classList.remove("hidden");
+      } else {
+        errEl.textContent = "";
+        errEl.classList.add("hidden");
+      }
+      setStatus("", "Authentication Required");
+      disconnectSocket();
+    }
+
+    function hideLogin() {
+      el("login-overlay").classList.add("hidden");
+      el("logout-btn").classList.remove("hidden");
+    }
+
+    async function apiFetch(path, options = {}) {
+      const token = getToken();
+      if (!token) {
+        showLogin();
+        throw new Error("Unauthorized");
+      }
+
+      const headers = {
+        ...(options.headers || {}),
+        Authorization: `Bearer ${token}`,
+      };
+      if (options.body && !headers["Content-Type"]) {
+        headers["Content-Type"] = "application/json";
+      }
+
+      const res = await fetch(`${API_URL}${path}`, { ...options, headers });
+      if (res.status === 401 || res.status === 403) {
+        setToken(null);
+        showLogin("Session expired or unauthorized. Please sign in again.");
+        throw new Error("Unauthorized");
+      }
+      if (!res.ok) {
+        let message = `Request failed (${res.status})`;
+        try {
+          const data = await res.json();
+          if (data && data.message) message = data.message;
+        } catch {
+          // ignore parse error
+        }
+        throw new Error(message);
+      }
+      return res.json();
+    }
+
+    function updateChart(txBreakdown) {
+      const store = Number(txBreakdown?.STORE || 0);
+      const update = Number(txBreakdown?.UPDATE || 0);
+      const del = Number(txBreakdown?.DELETE || 0);
+      const maxVal = Math.max(1, store, update, del);
+
+      const applyBar = (id, count) => {
+        const bar = el(id);
+        bar.dataset.val = String(count);
+        bar.style.height = `${Math.max(4, Math.round((count / maxVal) * 100))}%`;
+      };
+
+      applyBar("bar-store", store);
+      applyBar("bar-update", update);
+      applyBar("bar-delete", del);
+    }
+
     async function loadStats() {
-      try {
-        const res = await fetch(`${API_URL}/admin/stats`);
-        const stats = await res.json();
-        document.getElementById("stat-total-users").textContent = stats.totalUsers || 0;
-        document.getElementById("stat-avg-score").textContent = (stats.avgSecurityScore || 100) + "%";
-        document.getElementById("stat-total-tx").textContent = stats.totalTransactions || 0;
-
-        const storageKb = ((stats.totalStorageBytes || 0) / 1024).toFixed(2);
-        document.getElementById("stat-total-storage").textContent = storageKb + " KB";
-      } catch (err) {
-        console.error("Error loading stats:", err);
-      }
+      const stats = await apiFetch("/admin/stats");
+      el("stat-total-users").textContent = String(stats.totalUsers ?? 0);
+      el("stat-avg-score").textContent = `${stats.avgSecurityScore ?? 100}%`;
+      el("stat-total-tx").textContent = String(stats.totalTransactions ?? 0);
+      const storageKb = ((stats.totalStorageBytes ?? 0) / 1024).toFixed(2);
+      el("stat-total-storage").textContent = `${storageKb} KB`;
+      updateChart(stats.txBreakdown);
     }
 
-    // Fetch Users list
     async function loadUsers() {
+      const users = await apiFetch("/admin/users");
+      const tbody = el("users-table-body");
+      tbody.replaceChildren();
+
+      if (!Array.isArray(users) || users.length === 0) {
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 7;
+        td.className = "center-text";
+        td.textContent = "No users found.";
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+        return;
+      }
+
+      users.forEach((user) => {
+        const tr = document.createElement("tr");
+
+        const tdName = document.createElement("td");
+        tdName.className = "cell-name";
+        tdName.textContent = user.name || "Unnamed";
+
+        const tdEmail = document.createElement("td");
+        tdEmail.className = "cell-muted";
+        tdEmail.textContent = user.email || "";
+
+        const tdWallet = document.createElement("td");
+        tdWallet.className = "wallet-mono";
+        const addr = typeof user.walletAddress === "string" ? user.walletAddress : "";
+        tdWallet.textContent = addr ? `${addr.slice(0, 6)}...${addr.slice(-4)}` : "None";
+
+        const tdScore = document.createElement("td");
+        const score = user.securityScore ?? 100;
+        const scoreClass = score >= 80 ? "score-high" : score >= 50 ? "score-mid" : "score-low";
+        tdScore.className = `score-cell ${scoreClass}`;
+        tdScore.textContent = `${score}%`;
+
+        const tdDate = document.createElement("td");
+        tdDate.textContent = user.createdAt
+          ? new Date(user.createdAt).toLocaleDateString(undefined, {
+              month: "short",
+              day: "numeric",
+              year: "numeric",
+            })
+          : "N/A";
+
+        const tdStatus = document.createElement("td");
+        const statusBadge = document.createElement("span");
+        statusBadge.className = `badge ${user.isActive ? "badge-success" : "badge-danger"}`;
+        statusBadge.textContent = user.isActive ? "Active" : "Disabled";
+        tdStatus.appendChild(statusBadge);
+
+        const tdAction = document.createElement("td");
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn btn-action";
+        btn.textContent = user.isActive ? "Deactivate" : "Activate";
+        btn.addEventListener("click", () => toggleUserStatus(user._id, btn));
+        tdAction.appendChild(btn);
+
+        tr.append(tdName, tdEmail, tdWallet, tdScore, tdDate, tdStatus, tdAction);
+        tbody.appendChild(tr);
+      });
+    }
+
+    async function toggleUserStatus(id, buttonEl) {
+      if (typeof id !== "string" || !/^[a-fA-F0-9]{24}$/.test(id)) {
+        showError("Invalid user identifier.");
+        return;
+      }
+      buttonEl.disabled = true;
       try {
-        const res = await fetch(`${API_URL}/admin/users`);
-        const users = await res.json();
-        const tbody = document.getElementById("users-table-body");
-        tbody.innerHTML = "";
-
-        if (users.length === 0) {
-          tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; color: var(--text-muted);">No users found.</td></tr>`;
-          return;
-        }
-
-        users.forEach(user => {
-          const formattedDate = new Date(user.createdAt).toLocaleDateString(undefined, {
-            month: 'short', day: 'numeric', year: 'numeric'
-          });
-          const scoreColor = user.securityScore >= 80 ? 'var(--success)' : (user.securityScore >= 50 ? 'var(--warning)' : 'var(--danger)');
-          const walletText = user.walletAddress ? `${user.walletAddress.slice(0, 6)}...${user.walletAddress.slice(-4)}` : "None";
-          const statusBadge = user.isActive
-            ? `<span class="badge badge-success">Active</span>`
-            : `<span class="badge badge-danger">Disabled</span>`;
-          const btnText = user.isActive ? "Deactivate" : "Activate";
-
-          const tr = document.createElement("tr");
-          tr.innerHTML = `
-            <td style="font-weight:600;">${user.name}</td>
-            <td style="color:var(--text-muted);">${user.email}</td>
-            <td style="font-family:monospace; color:var(--accent);">${walletText}</td>
-            <td style="font-weight:700; color:${scoreColor};">${user.securityScore}%</td>
-            <td>${formattedDate}</td>
-            <td>${statusBadge}</td>
-            <td>
-              <button class="btn btn-action" onclick="toggleUserStatus('${user._id}')">${btnText}</button>
-            </td>
-          `;
-          tbody.appendChild(tr);
-        });
+        showError("");
+        await apiFetch(`/admin/toggle-status/${encodeURIComponent(id)}`, { method: "POST" });
+        await refreshAll();
       } catch (err) {
-        console.error("Error loading users:", err);
+        if (err.message !== "Unauthorized") {
+          showError(`Failed to update user status: ${err.message}`);
+        }
+      } finally {
+        buttonEl.disabled = false;
       }
     }
 
-    // Toggle User Status
-    async function toggleUserStatus(id) {
-      try {
-        const res = await fetch(`${API_URL}/admin/toggle-status/${id}`, { method: "POST" });
-        if (res.ok) {
-          loadUsers();
-          loadStats();
-        }
-      } catch (err) {
-        console.error("Error toggling user status:", err);
-      }
-    }
-
-    // Fetch Logs
     async function loadLogs() {
+      const logs = await apiFetch("/admin/logs");
+      const container = el("logs-container");
+      container.replaceChildren();
+
+      if (!Array.isArray(logs) || logs.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "empty-logs";
+        empty.textContent = "No activity logs.";
+        container.appendChild(empty);
+        return;
+      }
+
+      logs.forEach((log) => {
+        const item = document.createElement("div");
+        item.className = "log-item";
+
+        const meta = document.createElement("div");
+        meta.className = "log-meta";
+
+        const who = document.createElement("span");
+        const time = log.createdAt ? new Date(log.createdAt).toLocaleTimeString() : "";
+        who.textContent = `${time} - ${log.email || "Unknown User"}`;
+
+        const badge = document.createElement("span");
+        badge.className = `badge ${log.status === "SUCCESS" ? "badge-success" : "badge-danger"}`;
+        badge.textContent = log.status || "UNKNOWN";
+
+        meta.append(who, badge);
+
+        const body = document.createElement("div");
+        const action = document.createElement("span");
+        action.className = "log-action";
+        action.textContent = log.action || "EVENT";
+
+        const sep = document.createTextNode(" - ");
+        const details = document.createElement("span");
+        details.className = "log-details";
+        details.textContent = log.details || "No details provided";
+
+        body.append(action, sep, details);
+        item.append(meta, body);
+        container.appendChild(item);
+      });
+    }
+
+    async function refreshAll() {
       try {
-        const res = await fetch(`${API_URL}/admin/logs`);
-        const logs = await res.json();
-        const container = document.getElementById("logs-container");
-        container.innerHTML = "";
-
-        if (logs.length === 0) {
-          container.innerHTML = `<div style="text-align: center; padding: 2rem; color: var(--text-muted);">No activity logs.</div>`;
-          return;
-        }
-
-        logs.forEach(log => {
-          const div = document.createElement("div");
-          div.className = "log-item";
-
-          const time = new Date(log.createdAt).toLocaleTimeString();
-          const badgeClass = log.status === "SUCCESS" ? "badge-success" : "badge-danger";
-
-          div.innerHTML = `
-            <div class="log-meta">
-              <span>${time} - ${log.email || "Unknown User"}</span>
-              <span class="badge ${badgeClass}">${log.status}</span>
-            </div>
-            <div>
-              <span class="log-action">${log.action}</span> - 
-              <span style="color:var(--text-muted);">${log.details || "No details provided"}</span>
-            </div>
-          `;
-          container.appendChild(div);
-        });
+        showError("");
+        await Promise.all([loadStats(), loadUsers(), loadLogs()]);
+        setStatus("connected", "Core API Connected");
       } catch (err) {
-        console.error("Error loading logs:", err);
+        if (err.message !== "Unauthorized") {
+          setStatus("error", "API Disconnected");
+          showError(`Could not reach backend API: ${err.message}`);
+        }
       }
     }
 
-    // Initial load
-    async function init() {
-      await loadStats();
-      await loadUsers();
-      await loadLogs();
+    function disconnectSocket() {
+      if (socket) {
+        socket.disconnect();
+        socket = null;
+      }
     }
 
-    init();
-
-    // Socket.io for Realtime Audit updates
-    try {
-      const socket = io("http://localhost:5002");
-      socket.on("connect", () => {
-        console.log("Connected to Realtime Events Feed");
+    function loadSocketIoClient() {
+      if (typeof window.io === "function") return Promise.resolve(true);
+      return new Promise((resolve) => {
+        const script = document.createElement("script");
+        script.src = `${BACKEND_URL}/socket.io/socket.io.js`;
+        script.async = true;
+        script.onload = () => resolve(typeof window.io === "function");
+        script.onerror = () => resolve(false);
+        document.head.appendChild(script);
       });
-      socket.on("admin_alert", (alertData) => {
-        // Triggered by app actions
-        loadStats();
-        loadUsers();
-        loadLogs();
-      });
-    } catch (err) {
-      console.warn("Real-time websocket disconnected. Falling back to HTTP polling.");
     }
+
+    async function connectSocket() {
+      disconnectSocket();
+      const token = getToken();
+      if (!token) return;
+      const loaded = await loadSocketIoClient();
+      if (!loaded) return;
+
+      socket = window.io(BACKEND_URL, {
+        auth: { token },
+        transports: ["websocket", "polling"],
+      });
+      socket.on("connect", () => setStatus("connected", "Realtime Connected"));
+      socket.on("disconnect", () => {
+        if (getToken()) setStatus("error", "Realtime Disconnected");
+      });
+      socket.on("admin_alert", () => {
+        refreshAll();
+      });
+    }
+
+    el("login-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const submitBtn = el("login-submit");
+      const email = el("login-email").value.trim();
+      const password = el("login-password").value;
+      submitBtn.disabled = true;
+      el("login-error").classList.add("hidden");
+
+      try {
+        const res = await fetch(`${API_URL}/auth/admin/login`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, password }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.token) {
+          throw new Error(data.message || "Invalid credentials");
+        }
+        setToken(data.token);
+        el("login-password").value = "";
+        hideLogin();
+        await refreshAll();
+        await connectSocket();
+      } catch (err) {
+        el("login-error").textContent = err.message || "Sign in failed";
+        el("login-error").classList.remove("hidden");
+      } finally {
+        submitBtn.disabled = false;
+      }
+    });
+
+    el("logout-btn").addEventListener("click", async () => {
+      const token = getToken();
+      if (token) {
+        try {
+          await fetch(`${API_URL}/auth/logout`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${token}` },
+          });
+        } catch {
+          // best-effort server revocation
+        }
+      }
+      setToken(null);
+      showLogin();
+    });
+
+    // Boot
+    (async () => {
+      updateChart({ STORE: 0, UPDATE: 0, DELETE: 0 });
+      if (getToken()) {
+        hideLogin();
+        await refreshAll();
+        await connectSocket();
+      } else {
+        showLogin();
+      }
+    })();
   </script>
 </body>
 

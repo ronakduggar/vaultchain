@@ -1,40 +1,35 @@
 import React, { useState } from "react";
-import {
-  StyleSheet,
-  Text,
-  View,
-  TouchableOpacity,
-  Dimensions,
-  SafeAreaView,
-} from "react-native";
-import { colors, layout } from "../theme/theme";
-
-const { width } = Dimensions.get("window");
+import { StyleSheet, Text, View, TouchableOpacity, SafeAreaView } from "react-native";
+import { useSelector } from "react-redux";
+import { RootState } from "../redux/store";
+import { getThemeColors, layout } from "../theme/theme";
 
 interface OnboardingScreenProps {
   onComplete: () => void;
 }
 
 export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onComplete }) => {
+  const themeMode = useSelector((state: RootState) => state.theme.mode);
+  const theme = getThemeColors(themeMode);
   const [activeSlide, setActiveSlide] = useState(0);
 
   const slides = [
     {
       title: "Welcome to VaultChain",
-      subtitle: "Your passwords secured by the Ethereum blockchain.",
-      desc: "VaultChain utilizes military-grade key derivation to secure your database. Not even our servers can read your data.",
+      subtitle: "Zero-knowledge encrypted password vault.",
+      desc: "VaultChain derives your encryption key locally on your device using PBKDF2-HMAC-SHA256. Your master password is never sent to our servers.",
       icon: "🔒",
     },
     {
-      title: "Military-Grade Encryption",
-      subtitle: "AES-256 local decryption keys.",
-      desc: "Your credentials are encrypted locally on your device using a PBKDF2 derived key. Plaintext passwords never travel across the wire.",
+      title: "Authenticated Encryption",
+      subtitle: "AES-256-CBC with HMAC-SHA256 verification.",
+      desc: "Credentials are encrypted locally with random IVs and authenticated with Encrypt-then-MAC before leaving your device.",
       icon: "🛡️",
     },
     {
-      title: "Decentralized IPFS Storage",
-      subtitle: "Own your data. No single point of failure.",
-      desc: "The encrypted vault blocks are hosted on IPFS. The hash pointer (CID) is immutable and recorded on Ethereum.",
+      title: "Blockchain-Ready Registry",
+      subtitle: "On-chain pointer architecture (local sim in dev).",
+      desc: "Encrypted payload CIDs map to the VaultChain smart contract registry. Live IPFS/Ethereum signing activates once network keys are configured.",
       icon: "🌐",
     },
   ];
@@ -48,42 +43,47 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onComplete }
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      {/* Top Progress Indicators */}
+    <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
       <View style={styles.indicatorContainer}>
         {slides.map((_, idx) => (
           <View
             key={idx}
             style={[
               styles.indicator,
-              idx === activeSlide ? styles.indicatorActive : null,
+              idx === activeSlide ? { backgroundColor: theme.primary, width: 36 } : null,
             ]}
           />
         ))}
       </View>
 
-      {/* Main Slide Card */}
-      <View style={styles.slideCard}>
+      <View
+        style={[
+          styles.slideCard,
+          { backgroundColor: theme.cardBg, borderColor: theme.cardBorder },
+        ]}
+      >
         <Text style={styles.icon}>{slides[activeSlide].icon}</Text>
-        <Text style={styles.title}>{slides[activeSlide].title}</Text>
-        <Text style={styles.subtitle}>{slides[activeSlide].subtitle}</Text>
-        <Text style={styles.desc}>{slides[activeSlide].desc}</Text>
+        <Text style={[styles.title, { color: theme.text }]}>{slides[activeSlide].title}</Text>
+        <Text style={[styles.subtitle, { color: theme.accent }]}>{slides[activeSlide].subtitle}</Text>
+        <Text style={[styles.desc, { color: theme.textMuted }]}>{slides[activeSlide].desc}</Text>
       </View>
 
-      {/* Bottom Control Bar */}
       <View style={styles.controlContainer}>
         {activeSlide > 0 ? (
           <TouchableOpacity
             style={styles.skipBtn}
             onPress={() => setActiveSlide(activeSlide - 1)}
           >
-            <Text style={styles.skipText}>Back</Text>
+            <Text style={[styles.skipText, { color: theme.textMuted }]}>Back</Text>
           </TouchableOpacity>
         ) : (
           <View style={{ width: 60 }} />
         )}
 
-        <TouchableOpacity style={styles.primaryBtn} onPress={handleNext}>
+        <TouchableOpacity
+          style={[styles.primaryBtn, { backgroundColor: theme.primary }]}
+          onPress={handleNext}
+        >
           <Text style={styles.btnText}>
             {activeSlide === slides.length - 1 ? "Get Started" : "Continue"}
           </Text>
@@ -96,7 +96,6 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onComplete }
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: colors.dark.background,
     justifyContent: "space-between",
     padding: layout.spacing.lg,
   },
@@ -109,26 +108,15 @@ const styles = StyleSheet.create({
   indicator: {
     width: 24,
     height: 4,
-    backgroundColor: "rgba(255, 255, 255, 0.2)",
+    backgroundColor: "rgba(148, 163, 184, 0.35)",
     borderRadius: 2,
   },
-  indicatorActive: {
-    backgroundColor: colors.dark.primary,
-    width: 36,
-  },
   slideCard: {
-    backgroundColor: colors.dark.cardBg,
-    borderColor: colors.dark.cardBorder,
     borderWidth: 1,
     borderRadius: layout.borderRadius.large,
     padding: layout.spacing.xl,
     marginHorizontal: layout.spacing.md,
     alignItems: "center",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.2,
-    shadowRadius: 20,
-    elevation: 5,
   },
   icon: {
     fontSize: 72,
@@ -137,21 +125,17 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 26,
     fontWeight: "800",
-    color: colors.dark.text,
     textAlign: "center",
     marginBottom: layout.spacing.sm,
-    fontFamily: "System",
   },
   subtitle: {
     fontSize: 16,
     fontWeight: "600",
-    color: colors.dark.accent,
     textAlign: "center",
     marginBottom: layout.spacing.md,
   },
   desc: {
     fontSize: 14,
-    color: colors.dark.textMuted,
     textAlign: "center",
     lineHeight: 22,
   },
@@ -167,20 +151,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
   },
   skipText: {
-    color: colors.dark.textMuted,
     fontSize: 16,
     fontWeight: "600",
   },
   primaryBtn: {
-    backgroundColor: colors.dark.primary,
     paddingVertical: 16,
     paddingHorizontal: 32,
     borderRadius: layout.borderRadius.medium,
-    shadowColor: colors.dark.primary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 4,
   },
   btnText: {
     color: "#FFF",

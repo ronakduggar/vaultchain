@@ -1,64 +1,47 @@
 /**
- * VaultChain Decentrailized IPFS Storage Service
- * Handles uploading encrypted payloads to IPFS (simulated or direct Pinata Gateway).
+ * VaultChain IPFS Storage Service
+ *
+ * LOCAL SIMULATION MODE:
+ * No Pinata/IPFS node credentials are configured in this client. Encrypted payloads
+ * are kept in memory keyed by a SHA-256 content-derived mock CID, and cache misses
+ * throw explicit errors instead of returning fabricated ciphertext.
  */
 
-// Memory cache to simulate decentralized IPFS storage if Pinata API is not initialized
+import { hashSHA256 } from "../utils/encryption";
+
+export const IS_SIMULATED_IPFS = true;
+
 const ipfsSimulatedStorage: Record<string, string> = {};
 
-/**
- * Uploads encrypted credential payload string to IPFS gateway
- * @param encryptedJson Encrypted ciphertext + IV payload
- * @returns Promise<string> Generated IPFS CID
- */
 export const uploadToIPFS = async (encryptedJson: string): Promise<string> => {
-  try {
-    // Generate a simulated IPFS CID (SHA-256 base58 mock)
-    const encoder = new TextEncoder();
-    const data = encoder.encode(encryptedJson + Date.now().toString());
-    
-    // Hash mock using a simple cryptographic string hash for CID format Qm...
-    let hash = 0;
-    for (let i = 0; i < data.length; i++) {
-      hash = (hash << 5) - hash + data[i];
-      hash |= 0;
-    }
-    
-    const hexHash = Math.abs(hash).toString(16).padEnd(40, "f");
-    const cid = `QmYwAPJviwgoP3ver9nReurx1mUrBeOkUpz${hexHash.slice(0, 12)}w3j3`;
-    
-    // Store in mock memory registry
-    ipfsSimulatedStorage[cid] = encryptedJson;
-    
-    // Simulating upload latency
-    await new Promise((resolve) => setTimeout(resolve, 800));
-    
-    return cid;
-  } catch (error: any) {
-    throw new Error(`IPFS Upload Failed: ${error.message}`);
+  if (!encryptedJson || typeof encryptedJson !== "string") {
+    throw new Error("IPFS Upload Failed: payload must be a non-empty string");
   }
+
+  const digest = hashSHA256(encryptedJson);
+  const cid = `Qm${digest.slice(0, 44)}`;
+
+  ipfsSimulatedStorage[cid] = encryptedJson;
+  await new Promise((resolve) => setTimeout(resolve, 250));
+
+  return cid;
 };
 
-/**
- * Retrieves encrypted payload from IPFS by CID
- * @param cid IPFS CID
- * @returns Promise<string> Encrypted JSON string
- */
 export const fetchFromIPFS = async (cid: string): Promise<string> => {
-  try {
-    // Simulating download latency
-    await new Promise((resolve) => setTimeout(resolve, 600));
+  if (!cid || typeof cid !== "string") {
+    throw new Error("IPFS Retrieve Failed: CID is required");
+  }
+  await new Promise((resolve) => setTimeout(resolve, 200));
 
-    const content = ipfsSimulatedStorage[cid];
-    if (!content) {
-      // Return a simulated backup block matching standard layout if not in-memory
-      return JSON.stringify({
-        ciphertext: "MOCK_CIPHERTEXT_FROM_GATEWAY_INTEGRITY_CHECK",
-        iv: "00000000000000000000000000000000",
-      });
-    }
-    return content;
-  } catch (error: any) {
-    throw new Error(`IPFS Retrieve Failed: ${error.message}`);
+  const content = ipfsSimulatedStorage[cid];
+  if (!content) {
+    throw new Error(`IPFS Retrieve Failed: content not found for CID ${cid}`);
+  }
+  return content;
+};
+
+export const resetSimulatedIPFS = (): void => {
+  for (const key of Object.keys(ipfsSimulatedStorage)) {
+    delete ipfsSimulatedStorage[key];
   }
 };

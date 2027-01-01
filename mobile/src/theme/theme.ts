@@ -46,6 +46,12 @@ export const shadows = {
   }),
 };
 
+export type ThemeMode = "dark" | "light";
+export type ThemePalette = typeof colors.dark;
+
+export const getThemeColors = (mode: ThemeMode): ThemePalette =>
+  mode === "light" ? colors.light : colors.dark;
+
 export const layout = {
   borderRadius: {
     small: 8,

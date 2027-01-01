@@ -7,10 +7,11 @@ import {
   ScrollView,
   SafeAreaView,
   Alert,
+  ActivityIndicator,
 } from "react-native";
 import { useSelector, useDispatch } from "react-redux";
 import { RootState } from "../redux/store";
-import { colors, layout } from "../theme/theme";
+import { getThemeColors, layout } from "../theme/theme";
 import { updateSecurityScore } from "../redux/authSlice";
 import { decryptLocal } from "../utils/encryption";
 import api from "../services/apiService";
@@ -23,54 +24,51 @@ export const SecurityCenterScreen: React.FC<SecurityCenterScreenProps> = ({ onBa
   const dispatch = useDispatch();
   const items = useSelector((state: RootState) => state.vault.items);
   const masterKeyHex = useSelector((state: RootState) => state.auth.masterKeyHex);
+  const currentScore = useSelector((state: RootState) => state.auth.user?.securityScore) ?? 100;
+  const themeMode = useSelector((state: RootState) => state.theme.mode);
+  const theme = getThemeColors(themeMode);
 
   const [weakList, setWeakList] = useState<string[]>([]);
   const [duplicateList, setDuplicateList] = useState<string[]>([]);
   const [outdatedList, setOutdatedList] = useState<string[]>([]);
   const [analyzing, setAnalyzing] = useState(false);
 
-  // Run security audit on load or items update
   useEffect(() => {
     runAudit();
-  }, [items]);
+  }, [items, masterKeyHex]);
 
   const runAudit = () => {
     if (!masterKeyHex) return;
     setAnalyzing(true);
 
     const weak: string[] = [];
-    const plaintexts: Record<string, string[]> = {}; // for finding duplicates
+    const plaintexts: Record<string, string[]> = {};
     const outdated: string[] = [];
 
     items.forEach((item) => {
       try {
-        // Decrypt password payload locally to audit password length & reuse
         const plainJson = decryptLocal(item.encryptedData, masterKeyHex);
         const data = JSON.parse(plainJson);
-        const pass = data.password;
+        const pass = typeof data.password === "string" ? data.password : "";
 
-        // 1. Check Weakness (length under 12 characters)
         if (pass.length < 12) {
           weak.push(item.websiteName);
         }
 
-        // 2. Track passwords to find duplicates
         if (!plaintexts[pass]) {
           plaintexts[pass] = [];
         }
         plaintexts[pass].push(item.websiteName);
 
-        // 3. Outdated check (older than 90 days)
         const ninetyDaysMs = 90 * 24 * 60 * 60 * 1000;
         if (Date.now() - item.updatedAt > ninetyDaysMs) {
           outdated.push(item.websiteName);
         }
-      } catch (e) {
+      } catch {
         console.warn("Failed decrypt during audit for item:", item.websiteName);
       }
     });
 
-    // Extract duplicates
     const duplicates: string[] = [];
     Object.values(plaintexts).forEach((sites) => {
       if (sites.length > 1) {
@@ -82,172 +80,139 @@ export const SecurityCenterScreen: React.FC<SecurityCenterScreenProps> = ({ onBa
     setDuplicateList(duplicates);
     setOutdatedList(outdated);
 
-    // Calculate score
-    // Start at 100, deduct 15 points per unique issue (cap at 10)
-    let scoreDeduction = 0;
-    scoreDeduction += weak.length * 10;
-    scoreDeduction += duplicates.length * 8;
-    scoreDeduction += outdated.length * 5;
-
+    const scoreDeduction = weak.length * 10 + duplicates.length * 8 + outdated.length * 5;
     const finalScore = Math.max(0, 100 - scoreDeduction);
-    dispatch(updateSecurityScore(finalScore));
 
-    // Upload score to backend for admin dashboard ingestion
-    api.post("/users/security-score", { score: finalScore }).catch((e) => {
-      console.warn("Failed to sync security score to server:", e.message);
-    });
+    if (finalScore !== currentScore) {
+      dispatch(updateSecurityScore(finalScore));
+      api.post("/users/security-score", { score: finalScore }).catch((e) => {
+        console.warn("Failed to sync security score to server:", e.message);
+      });
+    }
 
     setAnalyzing(false);
   };
 
   const triggerBreachChecker = () => {
     Alert.alert(
-      "Breach Scan Completed",
-      "We scanned your email registry against known database leaks. 0 matches found! Your credentials remain secure.",
-      [{ text: "Great" }]
+      "Breach Check Unavailable",
+      "No external breach database (e.g., Have I Been Pwned k-anonymity API) is configured in this build. Local weak, duplicate, and age audits above are active.",
+      [{ text: "OK" }]
     );
   };
 
-  const overallScore = useSelector((state: RootState) => state.auth.user?.securityScore) ?? 100;
-  const scoreColor = overallScore >= 85 ? colors.dark.success : (overallScore >= 60 ? colors.dark.warning : colors.dark.danger);
+  const scoreColor =
+    currentScore >= 85 ? theme.success : currentScore >= 60 ? theme.warning : theme.danger;
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
       <ScrollView contentContainerStyle={styles.scrollContent}>
         <View style={styles.header}>
           <TouchableOpacity onPress={onBack}>
-            <Text style={styles.backBtn}>◀ Back</Text>
+            <Text style={[styles.backBtn, { color: theme.textMuted }]}>◀ Back</Text>
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>Security Center</Text>
-          <View style={{ width: 50 }} />
+          <Text style={[styles.headerTitle, { color: theme.text }]}>Security Center</Text>
+          <TouchableOpacity onPress={runAudit}>
+            <Text style={[styles.backBtn, { color: theme.accent }]}>🔄</Text>
+          </TouchableOpacity>
         </View>
 
-        {/* Global Security Audit Score */}
-        <View style={styles.card}>
-          <Text style={styles.scoreLabel}>Vulnerability Health Score</Text>
-          <Text style={[styles.scoreValue, { color: scoreColor }]}>{overallScore}%</Text>
-          <Text style={styles.scoreDesc}>
-            {overallScore >= 85
-              ? "Your password vault is in excellent condition. No major threats detected."
-              : "Action required. Several vulnerable passwords threaten your security."}
+        <View style={[styles.card, { backgroundColor: theme.cardBg, borderColor: theme.cardBorder }]}>
+          <Text style={[styles.scoreLabel, { color: theme.textMuted }]}>Vulnerability Health Score</Text>
+          {analyzing ? (
+            <ActivityIndicator size="large" color={theme.accent} style={{ marginVertical: 20 }} />
+          ) : (
+            <Text style={[styles.scoreValue, { color: scoreColor }]}>{currentScore}%</Text>
+          )}
+          <Text style={[styles.scoreDesc, { color: theme.text }]}>
+            {currentScore >= 85
+              ? "Your password vault is in good condition based on local hygiene checks."
+              : "Action required. Several vulnerable passwords weaken your vault."}
           </Text>
 
-          <TouchableOpacity style={styles.btnBreach} onPress={triggerBreachChecker}>
-            <Text style={styles.btnText}>Scan For Dark Web Breaches</Text>
+          <TouchableOpacity
+            style={[styles.btnBreach, { borderColor: theme.cardBorder }]}
+            onPress={triggerBreachChecker}
+          >
+            <Text style={[styles.btnText, { color: theme.text }]}>Breach Feed Status</Text>
           </TouchableOpacity>
         </View>
 
-        {/* Audit Category Details */}
-        <Text style={styles.sectionHeader}>Vault Audit Logs</Text>
+        <Text style={[styles.sectionHeader, { color: theme.text }]}>Vault Audit Findings</Text>
 
-        <View style={[styles.card, styles.auditCard]}>
-          <View style={styles.auditHeaderRow}>
-            <Text style={styles.auditTitle}>⚠️ Weak Passwords ({weakList.length})</Text>
-            <Text style={[styles.severityLabel, { color: colors.dark.danger }]}>HIGH SEVERITY</Text>
-          </View>
-          <Text style={styles.auditDesc}>Passwords under 12 characters are susceptible to brute force attacks.</Text>
-          {weakList.length > 0 ? (
-            <View style={styles.affectedSites}>
-              <Text style={styles.affectedLabel}>Affected registries:</Text>
-              <Text style={styles.affectedVal}>{weakList.join(", ")}</Text>
+        {[
+          {
+            title: `⚠️ Weak Passwords (${weakList.length})`,
+            severity: "HIGH SEVERITY",
+            severityColor: theme.danger,
+            desc: "Passwords under 12 characters are susceptible to brute-force attacks.",
+            list: weakList,
+            cleanText: "Clean. All passwords are at least 12 characters.",
+          },
+          {
+            title: `🔄 Reused Passwords (${duplicateList.length})`,
+            severity: "MODERATE",
+            severityColor: theme.warning,
+            desc: "Credential stuffing attacks exploit duplicate passwords across accounts.",
+            list: duplicateList,
+            cleanText: "Clean. No duplicate passwords in vault.",
+          },
+          {
+            title: `🕒 Outdated Credentials (${outdatedList.length})`,
+            severity: "LOW",
+            severityColor: theme.textMuted,
+            desc: "Consider rotating credentials older than 90 days.",
+            list: outdatedList,
+            cleanText: "Clean. All passwords updated recently.",
+          },
+        ].map((section) => (
+          <View
+            key={section.title}
+            style={[styles.card, styles.auditCard, { backgroundColor: theme.cardBg, borderColor: theme.cardBorder }]}
+          >
+            <View style={styles.auditHeaderRow}>
+              <Text style={[styles.auditTitle, { color: theme.text }]}>{section.title}</Text>
+              <Text style={[styles.severityLabel, { color: section.severityColor }]}>{section.severity}</Text>
             </View>
-          ) : (
-            <Text style={styles.cleanLabel}>✓ Clean. All passwords exceed 12 characters.</Text>
-          )}
-        </View>
-
-        <View style={[styles.card, styles.auditCard]}>
-          <View style={styles.auditHeaderRow}>
-            <Text style={styles.auditTitle}>🔄 Reused Passwords ({duplicateList.length})</Text>
-            <Text style={[styles.severityLabel, { color: colors.dark.warning }]}>MODERATE</Text>
+            <Text style={[styles.auditDesc, { color: theme.textMuted }]}>{section.desc}</Text>
+            {section.list.length > 0 ? (
+              <View style={styles.affectedSites}>
+                <Text style={[styles.affectedLabel, { color: theme.textMuted }]}>Affected registries:</Text>
+                <Text style={[styles.affectedVal, { color: theme.text }]}>{section.list.join(", ")}</Text>
+              </View>
+            ) : (
+              <Text style={[styles.cleanLabel, { color: theme.success }]}>✓ {section.cleanText}</Text>
+            )}
           </View>
-          <Text style={styles.auditDesc}>Credential stuffing attacks exploit matching duplicate passwords across accounts.</Text>
-          {duplicateList.length > 0 ? (
-            <View style={styles.affectedSites}>
-              <Text style={styles.affectedLabel}>Affected registries:</Text>
-              <Text style={styles.affectedVal}>{duplicateList.join(", ")}</Text>
-            </View>
-          ) : (
-            <Text style={styles.cleanLabel}>✓ Clean. No duplicate passwords in vault.</Text>
-          )}
-        </View>
-
-        <View style={[styles.card, styles.auditCard]}>
-          <View style={styles.auditHeaderRow}>
-            <Text style={styles.auditTitle}>🕒 Outdated Credentials ({outdatedList.length})</Text>
-            <Text style={[styles.severityLabel, { color: colors.dark.textMuted }]}>LOW</Text>
-          </View>
-          <Text style={styles.auditDesc}>Security guidelines suggest rotating key credentials every 90 days.</Text>
-          {outdatedList.length > 0 ? (
-            <View style={styles.affectedSites}>
-              <Text style={styles.affectedLabel}>Affected registries:</Text>
-              <Text style={styles.affectedVal}>{outdatedList.join(", ")}</Text>
-            </View>
-          ) : (
-            <Text style={styles.cleanLabel}>✓ Clean. All passwords rotated recently.</Text>
-          )}
-        </View>
+        ))}
       </ScrollView>
     </SafeAreaView>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: colors.dark.background,
-  },
-  scrollContent: {
-    padding: layout.spacing.lg,
-  },
+  container: { flex: 1 },
+  scrollContent: { padding: layout.spacing.lg },
   header: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
     marginBottom: layout.spacing.lg,
   },
-  backBtn: {
-    color: colors.dark.textMuted,
-    fontSize: 16,
-    fontWeight: "700",
-  },
-  headerTitle: {
-    color: "#FFF",
-    fontSize: 18,
-    fontWeight: "800",
-  },
+  backBtn: { fontSize: 16, fontWeight: "700" },
+  headerTitle: { fontSize: 18, fontWeight: "800" },
   card: {
-    backgroundColor: colors.dark.cardBg,
-    borderColor: colors.dark.cardBorder,
     borderWidth: 1,
     borderRadius: layout.borderRadius.large,
     padding: layout.spacing.lg,
     alignItems: "center",
     marginBottom: layout.spacing.lg,
   },
-  scoreLabel: {
-    color: colors.dark.textMuted,
-    fontSize: 13,
-    fontWeight: "700",
-    textTransform: "uppercase",
-    marginBottom: 4,
-  },
-  scoreValue: {
-    fontSize: 64,
-    fontWeight: "800",
-    fontFamily: "System",
-  },
-  scoreDesc: {
-    color: "#FFF",
-    fontSize: 13,
-    lineHeight: 18,
-    textAlign: "center",
-    marginTop: 8,
-    paddingHorizontal: 12,
-  },
+  scoreLabel: { fontSize: 13, fontWeight: "700", textTransform: "uppercase", marginBottom: 4 },
+  scoreValue: { fontSize: 64, fontWeight: "800" },
+  scoreDesc: { fontSize: 13, lineHeight: 18, textAlign: "center", marginTop: 8, paddingHorizontal: 12 },
   btnBreach: {
-    backgroundColor: "rgba(255, 255, 255, 0.05)",
-    borderColor: colors.dark.cardBorder,
+    backgroundColor: "rgba(148, 163, 184, 0.1)",
     borderWidth: 1,
     paddingVertical: 14,
     paddingHorizontal: 24,
@@ -256,22 +221,9 @@ const styles = StyleSheet.create({
     width: "100%",
     alignItems: "center",
   },
-  btnText: {
-    color: "#FFF",
-    fontSize: 14,
-    fontWeight: "700",
-  },
-  sectionHeader: {
-    color: "#FFF",
-    fontSize: 18,
-    fontWeight: "800",
-    marginBottom: layout.spacing.sm,
-  },
-  auditCard: {
-    alignItems: "flex-start",
-    padding: layout.spacing.md,
-    marginBottom: layout.spacing.md,
-  },
+  btnText: { fontSize: 14, fontWeight: "700" },
+  sectionHeader: { fontSize: 18, fontWeight: "800", marginBottom: layout.spacing.sm },
+  auditCard: { alignItems: "flex-start", padding: layout.spacing.md, marginBottom: layout.spacing.md },
   auditHeaderRow: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -279,44 +231,16 @@ const styles = StyleSheet.create({
     width: "100%",
     marginBottom: 6,
   },
-  auditTitle: {
-    color: "#FFF",
-    fontSize: 15,
-    fontWeight: "800",
-  },
-  severityLabel: {
-    fontSize: 9,
-    fontWeight: "800",
-    letterSpacing: 0.5,
-  },
-  auditDesc: {
-    color: colors.dark.textMuted,
-    fontSize: 12,
-    lineHeight: 18,
-    marginBottom: 10,
-  },
+  auditTitle: { fontSize: 15, fontWeight: "800" },
+  severityLabel: { fontSize: 9, fontWeight: "800", letterSpacing: 0.5 },
+  auditDesc: { fontSize: 12, lineHeight: 18, marginBottom: 10 },
   affectedSites: {
-    backgroundColor: "rgba(15, 23, 42, 0.4)",
+    backgroundColor: "rgba(15, 23, 42, 0.25)",
     padding: 10,
     borderRadius: layout.borderRadius.medium - 4,
     width: "100%",
-    borderColor: "rgba(255, 255, 255, 0.02)",
-    borderWidth: 1,
   },
-  affectedLabel: {
-    color: colors.dark.textMuted,
-    fontSize: 11,
-    fontWeight: "700",
-  },
-  affectedVal: {
-    color: "#FFF",
-    fontSize: 12,
-    fontWeight: "600",
-    marginTop: 2,
-  },
-  cleanLabel: {
-    color: colors.dark.success,
-    fontSize: 12,
-    fontWeight: "700",
-  },
+  affectedLabel: { fontSize: 11, fontWeight: "700" },
+  affectedVal: { fontSize: 12, fontWeight: "600", marginTop: 2 },
+  cleanLabel: { fontSize: 12, fontWeight: "700" },
 });

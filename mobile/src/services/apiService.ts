@@ -1,8 +1,12 @@
 import axios from "axios";
 import { store } from "../redux/store";
 import { logout } from "../redux/authSlice";
+import { clearVault } from "../redux/vaultSlice";
 
-const API_BASE_URL = "http://localhost:5002/api";
+const API_BASE_URL =
+  process.env.EXPO_PUBLIC_API_URL?.replace(/\/+$/, "") || "http://localhost:5000/api";
+
+const AUTH_EXEMPT_PATHS = ["/auth/login", "/auth/register", "/auth/forgot-password", "/auth/reset-password"];
 
 const api = axios.create({
   baseURL: API_BASE_URL,
@@ -12,7 +16,6 @@ const api = axios.create({
   },
 });
 
-// Inject Authorization JWT token if available
 api.interceptors.request.use(
   async (config) => {
     const state = store.getState();
@@ -22,21 +25,23 @@ api.interceptors.request.use(
     }
     return config;
   },
-  (error) => {
-    return Promise.reject(error);
-  }
+  (error) => Promise.reject(error)
 );
 
-// Global response error interceptor for auto logout on token expiration
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
-    if (error.response && error.response.status === 401) {
-      // Auto logout and lock vault
+    const status = error.response?.status;
+    const url: string = error.config?.url || "";
+    const isAuthAttempt = AUTH_EXEMPT_PATHS.some((p) => url.startsWith(p));
+
+    if (status === 401 && !isAuthAttempt) {
+      store.dispatch(clearVault());
       store.dispatch(logout());
     }
     return Promise.reject(error);
   }
 );
 
+export { API_BASE_URL };
 export default api;

@@ -1,19 +1,22 @@
 import { createSlice, PayloadAction } from "@reduxjs/toolkit";
 
-interface UserProfile {
+export interface UserProfile {
   id: string;
   name: string;
   email: string;
+  salt?: string;
   walletAddress: string;
   isBiometricEnabled: boolean;
+  hasPin?: boolean;
   securityScore: number;
 }
 
 interface AuthState {
   token: string | null;
   user: UserProfile | null;
-  masterKeyHex: string | null; // stored securely in-session (cleared on lock/logout)
+  masterKeyHex: string | null;
   isLocked: boolean;
+  autoLockEnabled: boolean;
 }
 
 const initialState: AuthState = {
@@ -21,6 +24,7 @@ const initialState: AuthState = {
   user: null,
   masterKeyHex: null,
   isLocked: true,
+  autoLockEnabled: true,
 };
 
 const authSlice = createSlice({
@@ -57,6 +61,19 @@ const authSlice = createSlice({
         state.user.securityScore = action.payload;
       }
     },
+    setBiometricEnabled: (state, action: PayloadAction<boolean>) => {
+      if (state.user) {
+        state.user.isBiometricEnabled = action.payload;
+      }
+    },
+    setHasPin: (state, action: PayloadAction<boolean>) => {
+      if (state.user) {
+        state.user.hasPin = action.payload;
+      }
+    },
+    setAutoLockEnabled: (state, action: PayloadAction<boolean>) => {
+      state.autoLockEnabled = action.payload;
+    },
     logout: (state) => {
       state.token = null;
       state.user = null;
@@ -73,6 +90,9 @@ export const {
   unlockVault,
   updateWalletAddress,
   updateSecurityScore,
+  setBiometricEnabled,
+  setHasPin,
+  setAutoLockEnabled,
   logout,
 } = authSlice.actions;
 

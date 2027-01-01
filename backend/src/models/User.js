@@ -17,7 +17,7 @@ const UserSchema = new mongoose.Schema(
     passwordHash: {
       type: String,
       default: "",
-      select: false, // ✅ hide by default
+      select: false,
     },
     loginHash: {
       type: String,
@@ -31,6 +31,7 @@ const UserSchema = new mongoose.Schema(
     pinHash: {
       type: String,
       default: "",
+      select: false,
     },
     walletAddress: {
       type: String,
@@ -51,6 +52,10 @@ const UserSchema = new mongoose.Schema(
     isActive: {
       type: Boolean,
       default: true,
+    },
+    tokenVersion: {
+      type: Number,
+      default: 0,
     },
     passwordResetTokenHash: {
       type: String,
