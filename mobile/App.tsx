@@ -1,9 +1,23 @@
+import "./src/polyfills";
 import React, { useState, useEffect, useRef } from "react";
-import { StyleSheet, View, Text, TouchableOpacity, StatusBar, Platform } from "react-native";
+import {
+  StyleSheet,
+  View,
+  Text,
+  TouchableOpacity,
+  StatusBar,
+  Platform,
+  AppState,
+  ActivityIndicator,
+} from "react-native";
 import { Provider, useSelector, useDispatch } from "react-redux";
 import store, { RootState } from "./src/redux/store";
 import { getThemeColors } from "./src/theme/theme";
-import { lockVault } from "./src/redux/authSlice";
+import { lockVault, logout } from "./src/redux/authSlice";
+import { setVaultItems } from "./src/redux/vaultSlice";
+import { loadVault, removeItem } from "./src/services/vaultService";
+import { hydrateSimulatedChain } from "./src/services/ethersService";
+import { Alert } from "./src/utils/alert";
 import { OnboardingScreen } from "./src/screens/OnboardingScreen";
 import { AuthScreen } from "./src/screens/AuthScreen";
 import { DashboardScreen } from "./src/screens/DashboardScreen";
@@ -26,39 +40,101 @@ const MainNavigator: React.FC = () => {
   const themeMode = useSelector((state: RootState) => state.theme.mode);
   const theme = getThemeColors(themeMode);
 
+  const masterKeyHex = useSelector((state: RootState) => state.auth.masterKeyHex);
+
   const [isOnboardingCompleted, setIsOnboardingCompleted] = useState(false);
   const [currentScreen, setCurrentScreen] = useState("Dashboard");
   const [selectedItem, setSelectedItem] = useState<VaultItem | null>(null);
-  const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [vaultStatus, setVaultStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [vaultError, setVaultError] = useState("");
+  const [unreadableIds, setUnreadableIds] = useState<string[]>([]);
+  const [reloadCount, setReloadCount] = useState(0);
+  const lastActivityRef = useRef(Date.now());
 
-  const resetIdleTimer = () => {
-    if (idleTimerRef.current) {
-      clearTimeout(idleTimerRef.current);
-      idleTimerRef.current = null;
-    }
-    if (token && !isLocked && autoLockEnabled) {
-      idleTimerRef.current = setTimeout(() => {
-        dispatch(lockVault());
-      }, IDLE_TIMEOUT_MS);
-    }
+  const markActivity = () => {
+    lastActivityRef.current = Date.now();
   };
 
+  // Download and decrypt the vault after login / unlock
   useEffect(() => {
-    resetIdleTimer();
+    if (!token || isLocked || !masterKeyHex) {
+      setVaultStatus("loading");
+      setSelectedItem(null);
+      setCurrentScreen("Dashboard");
+      return;
+    }
+    let cancelled = false;
+    setVaultStatus("loading");
+    loadVault(masterKeyHex)
+      .then((result) => {
+        if (cancelled) return;
+        hydrateSimulatedChain(result.items);
+        dispatch(setVaultItems(result.items));
+        setUnreadableIds(result.unreadableIds);
+        setVaultStatus("ready");
+      })
+      .catch((err: any) => {
+        if (cancelled) return;
+        setVaultError(err.response?.data?.message || err.message || "Could not load your vault");
+        setVaultStatus("error");
+      });
     return () => {
-      if (idleTimerRef.current) {
-        clearTimeout(idleTimerRef.current);
+      cancelled = true;
+    };
+  }, [token, isLocked, masterKeyHex, reloadCount]);
+
+  // Lock after 15 minutes without any touch or key press (also checked when returning to the app)
+  useEffect(() => {
+    if (!token || isLocked || !autoLockEnabled) return;
+    markActivity();
+    const lockIfIdle = () => {
+      if (Date.now() - lastActivityRef.current >= IDLE_TIMEOUT_MS) {
+        dispatch(lockVault());
       }
+    };
+    const interval = setInterval(lockIfIdle, 15000);
+    const appState = AppState.addEventListener("change", (state) => {
+      if (state === "active") lockIfIdle();
+    });
+    const doc = Platform.OS === "web" ? (globalThis as any).document : null;
+    const events = ["keydown", "pointerdown", "wheel", "touchmove"];
+    events.forEach((e) => doc?.addEventListener(e, markActivity, true));
+    return () => {
+      clearInterval(interval);
+      appState.remove();
+      events.forEach((e) => doc?.removeEventListener(e, markActivity, true));
     };
   }, [token, isLocked, autoLockEnabled]);
 
+  const removeUnreadable = () => {
+    Alert.alert(
+      "Delete unreadable entries",
+      `Permanently delete ${unreadableIds.length} entries that cannot be decrypted with your current password?`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: async () => {
+            try {
+              for (const id of unreadableIds) await removeItem(id);
+              setUnreadableIds([]);
+            } catch (err: any) {
+              Alert.alert("Delete failed", err.message);
+            }
+          },
+        },
+      ]
+    );
+  };
+
   const navigateTo = (screenName: string) => {
-    resetIdleTimer();
+    markActivity();
     setCurrentScreen(screenName);
   };
 
   const handleSelectItem = (item: VaultItem) => {
-    resetIdleTimer();
+    markActivity();
     setSelectedItem(item);
     setCurrentScreen("PasswordDetails");
   };
@@ -74,6 +150,29 @@ const MainNavigator: React.FC = () => {
 
   if (!token || isLocked) {
     return <AuthScreen unlockMode={Boolean(token && isLocked)} onResetNavigation={handleLoggedOut} />;
+  }
+
+  if (vaultStatus !== "ready") {
+    return (
+      <View style={[styles.container, styles.center, { backgroundColor: theme.background }]}>
+        {vaultStatus === "loading" ? (
+          <>
+            <ActivityIndicator size="large" color={theme.accent} />
+            <Text style={[styles.statusText, { color: theme.textMuted }]}>Decrypting your vault...</Text>
+          </>
+        ) : (
+          <>
+            <Text style={[styles.statusText, { color: theme.danger }]}>{vaultError}</Text>
+            <TouchableOpacity onPress={() => setReloadCount((n) => n + 1)}>
+              <Text style={[styles.link, { color: theme.accent }]}>Retry</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => dispatch(logout())}>
+              <Text style={[styles.link, { color: theme.textMuted }]}>Sign Out</Text>
+            </TouchableOpacity>
+          </>
+        )}
+      </View>
+    );
   }
 
   const renderScreen = () => {
@@ -111,11 +210,24 @@ const MainNavigator: React.FC = () => {
   const showTabs = ["Dashboard", "Vault", "Settings"].includes(currentScreen);
 
   return (
-    <View style={[styles.container, { backgroundColor: theme.background }]}>
+    <View
+      style={[styles.container, { backgroundColor: theme.background }]}
+      onStartShouldSetResponderCapture={() => {
+        markActivity();
+        return false;
+      }}
+    >
       <StatusBar
         barStyle={themeMode === "light" ? "dark-content" : "light-content"}
         backgroundColor={theme.background}
       />
+      {unreadableIds.length > 0 && (
+        <TouchableOpacity style={styles.banner} onPress={removeUnreadable}>
+          <Text style={styles.bannerText}>
+            {unreadableIds.length} saved entries cannot be decrypted (old master password). Tap to delete them.
+          </Text>
+        </TouchableOpacity>
+      )}
       <View style={styles.body}>{renderScreen()}</View>
 
       {showTabs && (
@@ -171,6 +283,31 @@ const styles = StyleSheet.create({
   },
   body: {
     flex: 1,
+  },
+  center: {
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 24,
+  },
+  statusText: {
+    marginTop: 12,
+    fontSize: 14,
+    textAlign: "center",
+  },
+  link: {
+    marginTop: 20,
+    fontSize: 15,
+    fontWeight: "700",
+  },
+  banner: {
+    backgroundColor: "#F59E0B",
+    padding: 10,
+  },
+  bannerText: {
+    color: "#0F172A",
+    fontSize: 12,
+    fontWeight: "700",
+    textAlign: "center",
   },
   tabBar: {
     flexDirection: "row",
