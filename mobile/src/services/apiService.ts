@@ -10,7 +10,7 @@ const AUTH_EXEMPT_PATHS = ["/auth/login", "/auth/register", "/auth/forgot-passwo
 
 const api = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 10000,
+  timeout: 60000, // free hosting tiers can take ~50s to wake up
   headers: {
     "Content-Type": "application/json",
   },

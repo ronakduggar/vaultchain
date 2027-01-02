@@ -122,6 +122,25 @@ export const deleteRecordOnChain = async (index: number): Promise<TransactionRec
   return makeReceipt(index, 14210);
 };
 
+/** Rebuild simulated registry slots for records loaded from the server (e.g. after a restart). */
+export const hydrateSimulatedChain = (
+  records: { blockchainIndex: number; ipfsHash: string }[]
+): void => {
+  contractSimulatedState.length = 0;
+  const size = records.reduce((max, r) => Math.max(max, r.blockchainIndex + 1), 0);
+  for (let i = 0; i < size; i++) {
+    contractSimulatedState.push({ ipfsHash: "", metadata: "", updatedAt: 0, isDeleted: true });
+  }
+  for (const r of records) {
+    contractSimulatedState[r.blockchainIndex] = {
+      ipfsHash: r.ipfsHash,
+      metadata: "",
+      updatedAt: Math.floor(Date.now() / 1000),
+      isDeleted: false,
+    };
+  }
+};
+
 export const resetSimulatedChain = (): void => {
   contractSimulatedState.length = 0;
 };

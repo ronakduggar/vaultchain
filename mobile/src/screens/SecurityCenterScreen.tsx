@@ -6,9 +6,9 @@ import {
   TouchableOpacity,
   ScrollView,
   SafeAreaView,
-  Alert,
   ActivityIndicator,
 } from "react-native";
+import { Alert } from "../utils/alert";
 import { useSelector, useDispatch } from "react-redux";
 import { RootState } from "../redux/store";
 import { getThemeColors, layout } from "../theme/theme";

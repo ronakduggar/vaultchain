@@ -2,6 +2,7 @@ import { createClient } from "redis";
 
 const inMemoryRevoked = new Map(); // tokenId -> expiresAtMs
 let isRedisConnected = false;
+let hasConnected = false;
 
 const pruneExpired = (nowMs = Date.now()) => {
   for (const [tokenId, expiresAtMs] of inMemoryRevoked.entries()) {
@@ -13,10 +14,17 @@ const pruneExpired = (nowMs = Date.now()) => {
 
 export const redisClient = createClient({
   url: process.env.REDIS_URL || "redis://127.0.0.1:6379",
+  socket: {
+    connectTimeout: 5000,
+    // Give up if Redis was never reachable (so the server can still start); otherwise keep retrying
+    reconnectStrategy: (retries) =>
+      hasConnected ? Math.min(retries * 200, 5000) : new Error("Redis unavailable"),
+  },
 });
 
 redisClient.on("ready", () => {
   isRedisConnected = true;
+  hasConnected = true;
 });
 
 redisClient.on("end", () => {

@@ -15,6 +15,7 @@ import authRouter from "./routes/auth.js";
 import transactionRouter from "./routes/transaction.js";
 import userRouter from "./routes/user.js";
 import adminRouter from "./routes/admin.js";
+import vaultRouter from "./routes/vault.js";
 
 const DEFAULT_ALLOWED_ORIGINS = [
   "http://localhost:5001",
@@ -51,6 +52,10 @@ export const createApp = () => {
 
   app.set("io", io);
   app.disable("x-powered-by");
+  // Behind a hosting proxy (Render, Railway, nginx) set TRUST_PROXY=1 so rate limits use the real client IP
+  if (process.env.TRUST_PROXY) {
+    app.set("trust proxy", Number(process.env.TRUST_PROXY) || 1);
+  }
 
   // Security headers
   app.use((req, res, next) => {
@@ -84,6 +89,7 @@ export const createApp = () => {
   app.use("/api/transactions", transactionRouter);
   app.use("/api/users", userRouter);
   app.use("/api/admin", adminRouter);
+  app.use("/api/vault", vaultRouter);
 
   // Basic health check
   app.get("/health", (req, res) => {

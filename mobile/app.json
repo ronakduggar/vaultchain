@@ -1,0 +1,13 @@
+{
+  "expo": {
+    "name": "VaultChain",
+    "slug": "vaultchain",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "platforms": ["ios", "android", "web"],
+    "android": { "package": "com.vaultchain.app" },
+    "ios": { "bundleIdentifier": "com.vaultchain.app" },
+    "web": { "bundler": "metro", "output": "single" }
+  }
+}

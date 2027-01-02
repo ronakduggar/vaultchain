@@ -6,11 +6,11 @@ import {
   TouchableOpacity,
   ScrollView,
   SafeAreaView,
-  Alert,
   Switch,
   Modal,
   TextInput,
 } from "react-native";
+import { Alert } from "../utils/alert";
 import { useSelector, useDispatch } from "react-redux";
 import { RootState } from "../redux/store";
 import { getThemeColors, layout } from "../theme/theme";
@@ -18,7 +18,6 @@ import { toggleTheme } from "../redux/themeSlice";
 import {
   logout,
   lockVault,
-  setBiometricEnabled,
   setAutoLockEnabled,
 } from "../redux/authSlice";
 import { clearVault, setVaultItems, VaultItem } from "../redux/vaultSlice";
@@ -27,6 +26,8 @@ import { copyToClipboard } from "../utils/clipboard";
 import { resetSimulatedChain } from "../services/ethersService";
 import { resetSimulatedIPFS } from "../services/ipfsService";
 import api from "../services/apiService";
+import { saveItems } from "../services/vaultService";
+import { hydrateSimulatedChain } from "../services/ethersService";
 
 interface SettingsScreenProps {
   onBack: () => void;
@@ -42,24 +43,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack, onLogged
   const autoLockEnabled = useSelector((state: RootState) => state.auth.autoLockEnabled);
   const items = useSelector((state: RootState) => state.vault.items);
 
-  const biometrics = Boolean(user?.isBiometricEnabled);
   const [restoreModalVisible, setRestoreModalVisible] = useState(false);
   const [restoreJson, setRestoreJson] = useState("");
-
-  const handleToggleBiometrics = async (val: boolean) => {
-    try {
-      await api.post("/auth/biometric-setup", { enabled: val });
-      dispatch(setBiometricEnabled(val));
-      Alert.alert("Success", `Biometric preference ${val ? "enabled" : "disabled"}.`);
-    } catch (err: any) {
-      Alert.alert("Error", err.response?.data?.message || err.message);
-    }
-  };
 
   const handleBackupExport = async () => {
     try {
       const backupPayload = JSON.stringify(
         items.map((item) => ({
+          id: item.id,
           ipfsHash: item.ipfsHash,
           blockchainIndex: item.blockchainIndex,
           encryptedData: item.encryptedData,
@@ -80,7 +71,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack, onLogged
     }
   };
 
-  const handleRestoreImport = () => {
+  const handleRestoreImport = async () => {
     if (!masterKeyHex) {
       Alert.alert("Session Locked", "Unlock your vault before restoring a backup.");
       return;
@@ -90,7 +81,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack, onLogged
       const restored: VaultItem[] = entries.map((entry) => {
         const plain = JSON.parse(decryptLocal(entry.encryptedData, masterKeyHex));
         return {
-          id: getRandomBytesHex(8),
+          id: entry.id || getRandomBytesHex(8),
           ipfsHash: entry.ipfsHash,
           blockchainIndex: entry.blockchainIndex ?? 0,
           encryptedData: entry.encryptedData,
@@ -102,7 +93,25 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack, onLogged
         };
       });
 
-      dispatch(setVaultItems(restored));
+      // Merge with the current vault: same ID or same ciphertext replaces, others are added
+      const merged = [...items];
+      const changed: VaultItem[] = [];
+      let nextIndex = items.reduce((max, i) => Math.max(max, i.blockchainIndex + 1), 0);
+      for (const entry of restored) {
+        const at = merged.findIndex(
+          (i) => i.id === entry.id || i.encryptedData === entry.encryptedData
+        );
+        const record =
+          at === -1
+            ? { ...entry, blockchainIndex: nextIndex++ }
+            : { ...entry, id: merged[at].id, blockchainIndex: merged[at].blockchainIndex };
+        if (at === -1) merged.push(record);
+        else merged[at] = record;
+        changed.push(record);
+      }
+      await saveItems(changed);
+      hydrateSimulatedChain(merged);
+      dispatch(setVaultItems(merged));
       setRestoreJson("");
       setRestoreModalVisible(false);
       Alert.alert("Restored", `Successfully restored ${restored.length} encrypted record(s).`);
@@ -126,12 +135,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack, onLogged
 
   const handleWipeAccount = () => {
     Alert.alert(
-      "CAUTION: WIPE VAULT",
-      "This clears all local cached credentials, revokes your session token, and locks the app.",
+      "Clear This Device",
+      "This clears the decrypted vault from this device and signs you out. Your encrypted records stay in your account.",
       [
         { text: "Cancel", style: "cancel" },
         {
-          text: "Wipe Local Cache",
+          text: "Clear",
           style: "destructive",
           onPress: async () => {
             await performSignOut();
@@ -176,15 +185,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack, onLogged
             />
           </View>
 
-          <View style={styles.settingRow}>
-            <Text style={[styles.settingLabel, { color: theme.text }]}>Biometric Unlock Preference</Text>
-            <Switch
-              value={biometrics}
-              onValueChange={handleToggleBiometrics}
-              trackColor={{ false: "#475569", true: theme.primary }}
-            />
-          </View>
-
           <View style={[styles.settingRow, { borderBottomWidth: 0 }]}>
             <Text style={[styles.settingLabel, { color: theme.text }]}>Auto-Lock Session (15m idle)</Text>
             <Switch
@@ -214,7 +214,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack, onLogged
             onPress={handleWipeAccount}
           >
             <Text style={[styles.btnOptionText, { color: theme.danger }]}>
-              Wipe Credentials Database
+              Clear This Device
             </Text>
             <Text style={[styles.btnOptionArrow, { color: theme.textMuted }]}>▶</Text>
           </TouchableOpacity>

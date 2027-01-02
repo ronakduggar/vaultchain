@@ -7,16 +7,17 @@ import {
   TouchableOpacity,
   ScrollView,
   SafeAreaView,
-  Alert,
   ActivityIndicator,
 } from "react-native";
+import { Alert } from "../utils/alert";
 import { useSelector, useDispatch } from "react-redux";
 import { RootState } from "../redux/store";
 import { getThemeColors, layout } from "../theme/theme";
 import { VaultItem, updateVaultItem } from "../redux/vaultSlice";
 import { decryptLocal, encryptLocal, hashSHA256 } from "../utils/encryption";
 import { copyToClipboard } from "../utils/clipboard";
-import { fetchFromIPFS, uploadToIPFS } from "../services/ipfsService";
+import { uploadToIPFS } from "../services/ipfsService";
+import { fetchStoredItems, saveItems } from "../services/vaultService";
 import {
   CONTRACT_ADDRESS,
   IS_SIMULATED_BLOCKCHAIN,
@@ -115,6 +116,16 @@ export const PasswordDetailsScreen: React.FC<PasswordDetailsScreenProps> = ({
         masterKeyHex
       );
 
+      const updatedItem: VaultItem = {
+        ...item,
+        ipfsHash: newCid,
+        encryptedData: encryptedJson,
+        websiteName: editWebsite.trim(),
+        username: editUsername.trim(),
+        updatedAt: Date.now(),
+      };
+      await saveItems([updatedItem]);
+
       const receipt = await updateRecordOnChain(item.blockchainIndex, newCid, encryptedMetadata);
 
       try {
@@ -129,22 +140,13 @@ export const PasswordDetailsScreen: React.FC<PasswordDetailsScreenProps> = ({
         console.warn("Failed to sync update audit log:", syncErr.message);
       }
 
-      const updatedItem: VaultItem = {
-        ...item,
-        ipfsHash: newCid,
-        encryptedData: encryptedJson,
-        websiteName: editWebsite.trim(),
-        username: editUsername.trim(),
-        updatedAt: Date.now(),
-      };
-
       dispatch(updateVaultItem(updatedItem));
       onUpdated?.(updatedItem);
       setDecryptedFields(JSON.parse(payload));
       setIsEditing(false);
       Alert.alert("Updated", "Credential updated and re-encrypted.");
     } catch (err: any) {
-      Alert.alert("Update Failed", err.message || "Could not update credential.");
+      Alert.alert("Update Failed", err.response?.data?.message || err.message || "Could not update credential.");
     } finally {
       setSaving(false);
     }
@@ -175,10 +177,14 @@ export const PasswordDetailsScreen: React.FC<PasswordDetailsScreenProps> = ({
     setVerifyOk(null);
     setVerifyStatus("Fetching ciphertext block and registry pointer...");
     try {
-      const [rawIpfsPayload, chainState] = await Promise.all([
-        fetchFromIPFS(item.ipfsHash),
-        getRecordsFromChain(),
-      ]);
+      const [serverItems, chainState] = await Promise.all([fetchStoredItems(), getRecordsFromChain()]);
+      const serverRecord = serverItems.find((r) => r.id === item.id);
+      if (!serverRecord) {
+        setVerifyOk(false);
+        setVerifyStatus("INTEGRITY FAILED: The server has no copy of this record.");
+        return;
+      }
+      const rawIpfsPayload = serverRecord.encryptedData;
 
       const fetchedHash = hashSHA256(rawIpfsPayload);
       const localHash = hashSHA256(item.encryptedData);
@@ -403,7 +409,7 @@ export const PasswordDetailsScreen: React.FC<PasswordDetailsScreenProps> = ({
           <View style={[styles.card, { backgroundColor: theme.cardBg, borderColor: theme.cardBorder }]}>
             <Text style={[styles.sectionHeader, { color: theme.text }]}>Registry & Payload Integrity</Text>
             <Text style={[styles.sectionDesc, { color: theme.textMuted }]}>
-              Fetches the ciphertext block, checks SHA-256 parity against your local copy, confirms the registry CID pointer, and verifies HMAC-SHA256 authenticated decryption.
+              Fetches the encrypted record from the server, checks SHA-256 parity against your local copy, confirms the (simulated) registry pointer, and verifies HMAC-SHA256 authenticated decryption.
             </Text>
 
             <View style={[styles.cryptoBox, { borderColor: theme.cardBorder }]}>

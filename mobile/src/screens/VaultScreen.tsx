@@ -7,14 +7,15 @@ import {
   TouchableOpacity,
   FlatList,
   SafeAreaView,
-  Alert,
 } from "react-native";
+import { Alert } from "../utils/alert";
 import { useSelector, useDispatch } from "react-redux";
 import { RootState } from "../redux/store";
 import { getThemeColors, layout } from "../theme/theme";
 import { deleteVaultItem, toggleFavorite, VaultItem } from "../redux/vaultSlice";
 import { deleteRecordOnChain } from "../services/ethersService";
 import api from "../services/apiService";
+import { removeItem, saveItems } from "../services/vaultService";
 
 interface VaultScreenProps {
   onSelectItem: (item: VaultItem) => void;
@@ -49,10 +50,20 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
     return matchesSearch && matchesCategory;
   });
 
+  const handleFavorite = async (item: VaultItem) => {
+    dispatch(toggleFavorite(item.id));
+    try {
+      await saveItems([{ ...item, isFavorite: !item.isFavorite }]);
+    } catch (err: any) {
+      dispatch(toggleFavorite(item.id));
+      Alert.alert("Error", err.message);
+    }
+  };
+
   const handleDelete = (item: VaultItem) => {
     Alert.alert(
       "Confirm Removal",
-      `Delete ${item.websiteName}? This soft-deletes record index ${item.blockchainIndex} in the registry.`,
+      `Permanently delete ${item.websiteName}?`,
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -60,6 +71,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
           style: "destructive",
           onPress: async () => {
             try {
+              await removeItem(item.id);
               const receipt = await deleteRecordOnChain(item.blockchainIndex);
               dispatch(deleteVaultItem(item.id));
 
@@ -75,7 +87,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                 console.warn("Failed to sync delete audit log:", syncErr.message);
               }
 
-              Alert.alert("Success", "Password deleted from local and registry storage.");
+              Alert.alert("Success", "Password deleted.");
             } catch (err: any) {
               Alert.alert("Deletion Failed", err.message);
             }
@@ -100,7 +112,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
               {item.websiteName ? item.websiteName.charAt(0).toUpperCase() : "🔑"}
             </Text>
           </View>
-          <TouchableOpacity onPress={() => dispatch(toggleFavorite(item.id))}>
+          <TouchableOpacity onPress={() => handleFavorite(item)}>
             <Text style={[styles.favoriteIcon, { color: theme.warning }]}>
               {item.isFavorite ? "⭐️" : "☆"}
             </Text>
