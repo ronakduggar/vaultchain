@@ -7,10 +7,10 @@ import {
   TouchableOpacity,
   ScrollView,
   SafeAreaView,
-  Alert,
   Modal,
   ActivityIndicator,
 } from "react-native";
+import { Alert } from "../utils/alert";
 import { useSelector, useDispatch } from "react-redux";
 import { RootState } from "../redux/store";
 import { getThemeColors, layout } from "../theme/theme";
@@ -19,6 +19,7 @@ import { encryptLocal, getRandomBytesHex } from "../utils/encryption";
 import { uploadToIPFS } from "../services/ipfsService";
 import { storeRecordOnChain, TransactionReceipt } from "../services/ethersService";
 import api from "../services/apiService";
+import { saveItems } from "../services/vaultService";
 
 interface AddPasswordScreenProps {
   onBack: () => void;
@@ -91,6 +92,23 @@ export const AddPasswordScreen: React.FC<AddPasswordScreenProps> = ({ onBack }) 
 
       const txReceipt = await storeRecordOnChain(ipfsCid, encryptedMetadata);
 
+      const newItem = {
+        id: getRandomBytesHex(8),
+        ipfsHash: ipfsCid,
+        blockchainIndex: txReceipt.blockchainIndex,
+        encryptedData: encryptedJson,
+        websiteName: trimmedSite,
+        username: trimmedUser,
+        category,
+        isFavorite: false,
+        updatedAt: Date.now(),
+      };
+
+      // Persist first: if this fails the user sees an error and keeps the form
+      setLoadingPhase("Saving encrypted record...");
+      await saveItems([newItem]);
+      dispatch(addVaultItem(newItem));
+
       setLoadingPhase("Synchronizing transaction audit log...");
       try {
         await api.post("/transactions/log", {
@@ -104,25 +122,11 @@ export const AddPasswordScreen: React.FC<AddPasswordScreenProps> = ({ onBack }) 
         console.warn("Failed to sync audit log:", syncErr.message);
       }
 
-      dispatch(
-        addVaultItem({
-          id: getRandomBytesHex(8),
-          ipfsHash: ipfsCid,
-          blockchainIndex: txReceipt.blockchainIndex,
-          encryptedData: encryptedJson,
-          websiteName: trimmedSite,
-          username: trimmedUser,
-          category,
-          isFavorite: false,
-          updatedAt: Date.now(),
-        })
-      );
-
       setPassword("");
       setReceipt({ ...txReceipt, ipfsHash: ipfsCid });
       setShowReceiptModal(true);
     } catch (err: any) {
-      Alert.alert("Upload Failed", err.message || "Credential upload process failed.");
+      Alert.alert("Save Failed", err.response?.data?.message || err.message || "Could not save the credential.");
     } finally {
       setLoading(false);
       setLoadingPhase("");
@@ -249,7 +253,7 @@ export const AddPasswordScreen: React.FC<AddPasswordScreenProps> = ({ onBack }) 
             </Text>
             <Text style={[styles.modalSub, { color: theme.textMuted }]}>
               {receipt?.isSimulated
-                ? "Encrypted locally and recorded in in-memory simulation (not broadcast on-chain)."
+                ? "Encrypted and saved to your account. The blockchain receipt is simulated (nothing is broadcast on-chain)."
                 : "Immutable block payload written successfully."}
             </Text>
 

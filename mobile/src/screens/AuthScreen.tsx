@@ -7,17 +7,15 @@ import {
   TouchableOpacity,
   ScrollView,
   SafeAreaView,
-  Alert,
   ActivityIndicator,
 } from "react-native";
+import { Alert } from "../utils/alert";
 import { useDispatch, useSelector } from "react-redux";
 import { RootState } from "../redux/store";
 import {
   setCredentials,
   setSessionKey,
   unlockVault,
-  updateWalletAddress,
-  setHasPin,
   logout,
 } from "../redux/authSlice";
 import { clearVault } from "../redux/vaultSlice";
@@ -26,8 +24,6 @@ import {
   deriveMasterKey,
   deriveLoginHash,
   generateSaltHex,
-  hashPin,
-  isEthAddress,
 } from "../utils/encryption";
 import api from "../services/apiService";
 import { resetSimulatedChain } from "../services/ethersService";
@@ -53,12 +49,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
 
-  const [pinSetupMode, setPinSetupMode] = useState(false);
-  const [pinCode, setPinCode] = useState("");
-  const [sessionSalt, setSessionSalt] = useState("");
+  const [resetStep, setResetStep] = useState<"off" | "request" | "confirm">("off");
+  const [resetCode, setResetCode] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
 
-  const [walletSetupMode, setWalletSetupMode] = useState(false);
-  const [walletInput, setWalletInput] = useState("");
+  // Key derivation is slow and synchronous: let the spinner paint first
+  const nextFrame = () => new Promise((resolve) => setTimeout(resolve, 50));
 
   const getPasswordStrength = () => {
     if (password.length === 0) return { label: "", color: theme.textMuted, score: 0 };
@@ -92,11 +88,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
     setLoading(true);
     try {
-      let salt = currentUser?.salt || "";
-      if (!salt) {
-        const saltRes = await api.get(`/auth/salt?email=${encodeURIComponent(targetEmail)}`);
-        salt = saltRes.data.salt;
-      }
+      const saltRes = await api.get(`/auth/salt?email=${encodeURIComponent(targetEmail)}`);
+      const { salt } = saltRes.data;
+      await nextFrame();
       const key = deriveMasterKey(password, salt);
       const loginHash = deriveLoginHash(key);
 
@@ -142,6 +136,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       if (isLogin) {
         const saltRes = await api.get(`/auth/salt?email=${encodeURIComponent(trimmedEmail)}`);
         const { salt } = saltRes.data;
+        await nextFrame();
 
         const key = deriveMasterKey(password, salt);
         const loginHash = deriveLoginHash(key);
@@ -155,12 +150,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         setPassword("");
         dispatch(setCredentials({ token, user }));
         dispatch(setSessionKey(key));
-        setSessionSalt(user.salt || salt);
-
-        if (!user.hasPin) {
-          setPinSetupMode(true);
-        }
       } else {
+        await nextFrame();
         const salt = generateSaltHex(16);
         const key = deriveMasterKey(password, salt);
         const loginHash = deriveLoginHash(key);
@@ -176,8 +167,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         setPassword("");
         dispatch(setCredentials({ token, user }));
         dispatch(setSessionKey(key));
-        setSessionSalt(salt);
-        setPinSetupMode(true);
       }
     } catch (err: any) {
       const errMsg = err.response?.data?.message || err.message || "Request failed";
@@ -187,52 +176,76 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
   };
 
-  const handlePinSetup = async () => {
-    if (!/^\d{4,8}$/.test(pinCode)) {
-      Alert.alert("Error", "PIN must be 4 to 8 digits.");
+  const errorText = (err: any, fallback: string) =>
+    err.response?.data?.message || err.message || fallback;
+
+  const handleRequestReset = async () => {
+    const trimmedEmail = email.trim().toLowerCase();
+    if (!trimmedEmail) {
+      Alert.alert("Error", "Enter your email address.");
       return;
     }
-
-    const salt = sessionSalt || currentUser?.salt || generateSaltHex(16);
     setLoading(true);
     try {
-      const pinHash = hashPin(pinCode, salt);
-      await api.post("/auth/pin-setup", { pinHash });
-      setPinCode("");
-      dispatch(setHasPin(true));
-      setPinSetupMode(false);
-      setWalletSetupMode(true);
+      const res = await api.post("/auth/forgot-password", { email: trimmedEmail });
+      // resetToken is only returned by a development server without email configured
+      setResetCode(res.data.resetToken || "");
+      setPassword("");
+      setConfirmPassword("");
+      setResetStep("confirm");
+      Alert.alert("Check your email", res.data.message);
     } catch (err: any) {
-      const errMsg = err.response?.data?.message || err.message || "PIN setup failed";
-      Alert.alert("PIN Setup Failed", errMsg);
+      Alert.alert("Request Failed", errorText(err, "Could not request a reset code"));
     } finally {
       setLoading(false);
     }
   };
 
-  const handleWalletConnect = async () => {
-    const trimmed = walletInput.trim();
-    if (!isEthAddress(trimmed)) {
-      Alert.alert("Invalid Address", "Enter a valid 0x-prefixed 40-character Ethereum address.");
-      return;
-    }
-
+  const performReset = async () => {
     setLoading(true);
     try {
-      await api.post("/users/wallet-connect", { walletAddress: trimmed });
-      dispatch(updateWalletAddress(trimmed));
-      setWalletInput("");
-      Alert.alert("Success", "Ethereum wallet address linked to your account.");
-      setWalletSetupMode(false);
+      await nextFrame();
+      const salt = generateSaltHex(16);
+      const loginHash = deriveLoginHash(deriveMasterKey(password, salt));
+      await api.post("/auth/reset-password", {
+        email: email.trim().toLowerCase(),
+        token: resetCode.trim(),
+        loginHash,
+        salt,
+      });
+      setPassword("");
+      setConfirmPassword("");
+      setResetCode("");
+      setResetStep("off");
+      setIsLogin(true);
+      Alert.alert("Password Reset", "You can now log in with your new master password.");
     } catch (err: any) {
-      const errMsg = err.response?.data?.message || err.message || "Wallet link failed";
-      Alert.alert("Wallet Connect Failed", errMsg);
+      Alert.alert("Reset Failed", errorText(err, "Could not reset the password"));
     } finally {
       setLoading(false);
     }
   };
 
-  if (unlockMode && !pinSetupMode && !walletSetupMode) {
+  const handleConfirmReset = () => {
+    if (!resetCode.trim()) {
+      Alert.alert("Error", "Enter the reset code from your email.");
+      return;
+    }
+    if (password.length < 8 || password !== confirmPassword) {
+      Alert.alert("Error", "The new password needs at least 8 characters and both fields must match.");
+      return;
+    }
+    Alert.alert(
+      "Saved passwords will be lost",
+      "Your vault is encrypted with your old master password. After a reset, existing entries cannot be decrypted. Continue?",
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Reset anyway", style: "destructive", onPress: performReset },
+      ]
+    );
+  };
+
+  if (unlockMode) {
     return (
       <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
         <ScrollView contentContainerStyle={styles.scrollContent}>
@@ -254,7 +267,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               onChangeText={setPassword}
             />
 
-            <TouchableOpacity style={[styles.btn, { backgroundColor: theme.primary }]} onPress={handleUnlock}>
+            <TouchableOpacity style={[styles.btn, { backgroundColor: theme.primary }]} onPress={handleUnlock} disabled={loading}>
               {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.btnText}>Unlock Vault</Text>}
             </TouchableOpacity>
 
@@ -267,14 +280,16 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     );
   }
 
-  if (pinSetupMode) {
+  if (resetStep !== "off") {
+    const confirming = resetStep === "confirm";
     return (
       <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
-        <View style={styles.centeredWrap}>
+        <ScrollView contentContainerStyle={styles.scrollContent}>
           <View style={[styles.card, { backgroundColor: theme.cardBg, borderColor: theme.cardBorder }]}>
-            <Text style={[styles.headerText, { color: theme.text }]}>Set Secure PIN</Text>
+            <Text style={[styles.headerText, { color: theme.text }]}>Forgot Password</Text>
             <Text style={[styles.subText, { color: theme.textMuted }]}>
-              Configure a 4-8 digit PIN (salted PBKDF2 + server bcrypt).
+              Nobody can recover your master password. A reset gives you access to the account again, but
+              previously saved entries cannot be decrypted.
             </Text>
 
             <TextInput
@@ -282,70 +297,81 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 styles.input,
                 { backgroundColor: theme.inputBg, borderColor: theme.cardBorder, color: theme.text },
               ]}
-              placeholder="Enter 4-8 Digit PIN"
+              placeholder="Email Address"
               placeholderTextColor={theme.textMuted}
-              keyboardType="number-pad"
-              maxLength={8}
-              secureTextEntry
-              value={pinCode}
-              onChangeText={setPinCode}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="email-address"
+              value={email}
+              onChangeText={setEmail}
             />
 
-            <TouchableOpacity style={[styles.btn, { backgroundColor: theme.primary }]} onPress={handlePinSetup}>
-              {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.btnText}>Confirm PIN</Text>}
+            {confirming && (
+              <>
+            <TextInput
+              style={[
+                styles.input,
+                { backgroundColor: theme.inputBg, borderColor: theme.cardBorder, color: theme.text },
+              ]}
+              placeholder="Reset code from email"
+              placeholderTextColor={theme.textMuted}
+              autoCapitalize="none"
+              autoCorrect={false}
+              value={resetCode}
+              onChangeText={setResetCode}
+            />
+            <TextInput
+              style={[
+                styles.input,
+                { backgroundColor: theme.inputBg, borderColor: theme.cardBorder, color: theme.text },
+              ]}
+              placeholder="New Master Password"
+              placeholderTextColor={theme.textMuted}
+              autoCapitalize="none"
+              autoCorrect={false}
+              secureTextEntry
+              value={password}
+              onChangeText={setPassword}
+            />
+            <TextInput
+              style={[
+                styles.input,
+                { backgroundColor: theme.inputBg, borderColor: theme.cardBorder, color: theme.text },
+              ]}
+              placeholder="Confirm New Password"
+              placeholderTextColor={theme.textMuted}
+              autoCapitalize="none"
+              autoCorrect={false}
+              secureTextEntry
+              value={confirmPassword}
+              onChangeText={setConfirmPassword}
+            />
+              </>
+            )}
+
+            <TouchableOpacity
+              style={[styles.btn, { backgroundColor: theme.primary }]}
+              onPress={confirming ? handleConfirmReset : handleRequestReset}
+              disabled={loading}
+            >
+              {loading ? (
+                <ActivityIndicator color="#FFF" />
+              ) : (
+                <Text style={styles.btnText}>{confirming ? "Reset Password" : "Send Reset Code"}</Text>
+              )}
             </TouchableOpacity>
 
             <TouchableOpacity
               style={styles.skipLink}
               onPress={() => {
-                setPinCode("");
-                setPinSetupMode(false);
-                setWalletSetupMode(true);
+                setPassword("");
+                setResetStep("off");
               }}
             >
-              <Text style={[styles.skipLinkText, { color: theme.textMuted }]}>Skip for Now</Text>
+              <Text style={[styles.skipLinkText, { color: theme.textMuted }]}>Back to Login</Text>
             </TouchableOpacity>
           </View>
-        </View>
-      </SafeAreaView>
-    );
-  }
-
-  if (walletSetupMode) {
-    return (
-      <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
-        <View style={styles.centeredWrap}>
-          <View style={[styles.card, { backgroundColor: theme.cardBg, borderColor: theme.cardBorder }]}>
-            <Text style={[styles.headerText, { color: theme.text }]}>Link Ethereum Wallet</Text>
-            <Text style={[styles.subText, { color: theme.textMuted }]}>
-              Paste your public Ethereum wallet address (WalletConnect deep-linking is not bundled in this build).
-            </Text>
-
-            <TextInput
-              style={[
-                styles.input,
-                { backgroundColor: theme.inputBg, borderColor: theme.cardBorder, color: theme.text },
-              ]}
-              placeholder="0x..."
-              placeholderTextColor={theme.textMuted}
-              autoCapitalize="none"
-              autoCorrect={false}
-              value={walletInput}
-              onChangeText={setWalletInput}
-            />
-
-            <TouchableOpacity
-              style={[styles.btn, { backgroundColor: theme.primary }]}
-              onPress={handleWalletConnect}
-            >
-              {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.btnText}>Link Wallet Address</Text>}
-            </TouchableOpacity>
-
-            <TouchableOpacity style={styles.skipLink} onPress={() => setWalletSetupMode(false)}>
-              <Text style={[styles.skipLinkText, { color: theme.textMuted }]}>Configure Wallet Later</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
+        </ScrollView>
       </SafeAreaView>
     );
   }
@@ -428,13 +454,25 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             </View>
           )}
 
-          <TouchableOpacity style={[styles.btn, { backgroundColor: theme.primary }]} onPress={handleAuth}>
+          <TouchableOpacity style={[styles.btn, { backgroundColor: theme.primary }]} onPress={handleAuth} disabled={loading}>
             {loading ? (
               <ActivityIndicator color="#FFF" />
             ) : (
               <Text style={styles.btnText}>{isLogin ? "Authenticate" : "Create Registry"}</Text>
             )}
           </TouchableOpacity>
+
+          {isLogin && (
+            <TouchableOpacity
+              style={styles.skipLink}
+              onPress={() => {
+                setPassword("");
+                setResetStep("request");
+              }}
+            >
+              <Text style={[styles.skipLinkText, { color: theme.textMuted }]}>Forgot password?</Text>
+            </TouchableOpacity>
+          )}
         </View>
       </ScrollView>
     </SafeAreaView>

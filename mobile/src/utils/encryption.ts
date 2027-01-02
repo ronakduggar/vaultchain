@@ -258,6 +258,7 @@ export const isEthAddress = (value: string): boolean => {
 };
 
 export interface BackupEntry {
+  id?: string;
   ipfsHash: string;
   encryptedData: string;
   category?: string;
@@ -281,6 +282,7 @@ export const validateBackupPayload = (jsonString: string): BackupEntry[] => {
       throw new Error(`Backup entry ${idx} is missing encryptedData`);
     }
     return {
+      id: typeof entry.id === "string" && /^[a-zA-Z0-9_-]{8,64}$/.test(entry.id) ? entry.id : undefined,
       ipfsHash: entry.ipfsHash,
       encryptedData: entry.encryptedData,
       category: typeof entry.category === "string" ? entry.category : "Logins",

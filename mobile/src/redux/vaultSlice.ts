@@ -1,4 +1,5 @@
 import { createSlice, PayloadAction } from "@reduxjs/toolkit";
+import { lockVault, logout } from "./authSlice";
 
 export interface VaultItem {
   id: string; // locally generated UUID or index
@@ -52,6 +53,16 @@ const vaultSlice = createSlice({
     clearVault: (state) => {
       state.items = [];
     },
+  },
+  extraReducers: (builder) => {
+    // Decrypted titles and usernames must not stay in memory while locked or signed out
+    builder
+      .addCase(lockVault, (state) => {
+        state.items = [];
+      })
+      .addCase(logout, (state) => {
+        state.items = [];
+      });
   },
 });
 
