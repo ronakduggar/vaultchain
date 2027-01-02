@@ -1,8 +1,15 @@
 const express = require("express");
 const path = require("path");
 
+// Load admin-dashboard/.env when present (hosting platforms set real env vars instead)
+try {
+  process.loadEnvFile(path.join(__dirname, ".env"));
+} catch {
+  // no .env file
+}
+
 const app = express();
-const PORT = Number(process.env.ADMIN_PORT) || 5001;
+const PORT = Number(process.env.PORT || process.env.ADMIN_PORT) || 5001;
 const BACKEND_URL = (process.env.BACKEND_API_URL || "http://localhost:5000").replace(/\/+$/, "");
 
 app.disable("x-powered-by");

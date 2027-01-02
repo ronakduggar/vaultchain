@@ -33,8 +33,9 @@ export const sendPasswordResetEmail = async (email, token, role) => {
     console.warn("SMTP not configured - reset email not sent");
     return false;
   }
-  const resetUrl = buildResetUrl(email, token, role);
-  if (!resetUrl) {
+  // Users type the code into the app; admins get a link
+  const resetUrl = role === "admin" ? buildResetUrl(email, token, role) : null;
+  if (role === "admin" && !resetUrl) {
     console.warn("PASSWORD_RESET_URL is missing or invalid - reset email not sent");
     return false;
   }
@@ -43,7 +44,10 @@ export const sendPasswordResetEmail = async (email, token, role) => {
       from: process.env.SMTP_FROM || process.env.SMTP_USER,
       to: email,
       subject: "VaultChain password reset",
-      text: `Reset your VaultChain password using this link: ${resetUrl}. This link expires in 15 minutes.`,
+      text:
+        role === "admin"
+          ? `Reset your VaultChain password using this link: ${resetUrl}. This link expires in 15 minutes.`
+          : `Your VaultChain reset code is:\n\n${token}\n\nEnter it in the app under "Forgot password". It expires in 15 minutes.`,
     });
     return true;
   } catch (error) {
